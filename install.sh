@@ -1934,6 +1934,7 @@ uninstall_singbox() {
     # OpenRC 系统的服务文件
     if [ "$INIT_SYSTEM" == "openrc" ] && [ -f /etc/init.d/sing-box ]; then
         info "正在删除 OpenRC 服务文件: /etc/init.d/sing-box"
+        rc-update del sing-box default 2>/dev/null || true
         rm -f /etc/init.d/sing-box
     fi
 
@@ -2129,6 +2130,7 @@ uninstall_all() {
     fi
     # OpenRC 系统的服务文件
     if [ "$INIT_SYSTEM" == "openrc" ] && [ -f /etc/init.d/sing-box ]; then
+        rc-update del sing-box default 2>/dev/null || true
         rm -f /etc/init.d/sing-box
     fi
     # 同时删除官方 install.sh 留下的 drop-in，避免下次装时 203/EXEC
@@ -2810,8 +2812,15 @@ _relay_bind_ui() {
         NODE_ANYTLS_RELAY["$sel_port"]="$sel_tag"
     fi
     success "已绑定: $sel_type 端口 $sel_port → ${RELAY_DESC[$sel_tag]}"
-    save_relays_to_file
-    rebuild_route_and_outbounds || true
+    if save_relays_to_file; then
+        if rebuild_route_and_outbounds; then
+            success "配置已同步"
+        else
+            error "配置已保存但重建路由失败，请用菜单 8 排查或菜单 11→6 重置"
+        fi
+    else
+        error "保存 relays.conf 失败，请检查磁盘空间和权限"
+    fi
     read -n 1 -s -r -p "按任意键继续..."
 }
 
@@ -2831,8 +2840,15 @@ _relay_unbind_ui() {
         warn "该端口没有中转"; read -n 1 -s -r -p "按任意键继续..."; return
     fi
     success "已取消端口 $up 的中转"
-    save_relays_to_file
-    rebuild_route_and_outbounds || true
+    if save_relays_to_file; then
+        if rebuild_route_and_outbounds; then
+            success "配置已同步"
+        else
+            error "配置已保存但重建路由失败，请用菜单 8 排查或菜单 11→6 重置"
+        fi
+    else
+        error "保存 relays.conf 失败，请检查磁盘空间和权限"
+    fi
     read -n 1 -s -r -p "按任意键继续..."
 }
 
@@ -2883,8 +2899,15 @@ _relay_delete_ui() {
     done
     DOMAIN_ROUTES=("${_new_dr[@]}")
     success "已删除中转 $dt"
-    save_relays_to_file
-    rebuild_route_and_outbounds || true
+    if save_relays_to_file; then
+        if rebuild_route_and_outbounds; then
+            success "配置已同步"
+        else
+            error "配置已保存但重建路由失败，请用菜单 8 排查或菜单 11→6 重置"
+        fi
+    else
+        error "保存 relays.conf 失败，请检查磁盘空间和权限"
+    fi
     read -n 1 -s -r -p "按任意键继续..."
 }
 
@@ -3085,8 +3108,15 @@ _domain_route_add_ui() {
 
     DOMAIN_ROUTES+=("${sel_inb}|${m}|${val}|${sel_tag}")
     success "已添加: ${sel_inb} → ${m}:${val} → ${RELAY_DESC[$sel_tag]}"
-    save_relays_to_file
-    rebuild_route_and_outbounds || true
+    if save_relays_to_file; then
+        if rebuild_route_and_outbounds; then
+            success "配置已同步"
+        else
+            error "配置已保存但重建路由失败，请用菜单 8 排查或菜单 11→6 重置"
+        fi
+    else
+        error "保存 relays.conf 失败，请检查磁盘空间和权限"
+    fi
     read -n 1 -s -r -p "按任意键继续..."
 }
 
@@ -3107,8 +3137,15 @@ _domain_route_del_ui() {
     done
     DOMAIN_ROUTES=("${new[@]}")
     success "已删除规则 #$di"
-    save_relays_to_file
-    rebuild_route_and_outbounds || true
+    if save_relays_to_file; then
+        if rebuild_route_and_outbounds; then
+            success "配置已同步"
+        else
+            error "配置已保存但重建路由失败，请用菜单 8 排查或菜单 11→6 重置"
+        fi
+    else
+        error "保存 relays.conf 失败，请检查磁盘空间和权限"
+    fi
     read -n 1 -s -r -p "按任意键继续..."
 }
 
@@ -3121,8 +3158,15 @@ _domain_route_clear_ui() {
     if [[ ! "$yn" =~ ^[Yy]$ ]]; then info "已取消"; return; fi
     DOMAIN_ROUTES=()
     success "已清空所有规则"
-    save_relays_to_file
-    rebuild_route_and_outbounds || true
+    if save_relays_to_file; then
+        if rebuild_route_and_outbounds; then
+            success "配置已同步"
+        else
+            error "配置已保存但重建路由失败，请用菜单 8 排查或菜单 11→6 重置"
+        fi
+    else
+        error "保存 relays.conf 失败，请检查磁盘空间和权限"
+    fi
     read -n 1 -s -r -p "按任意键继续..."
 }
 
@@ -3818,4 +3862,3 @@ while true; do
     # 保留此暂停：若去掉，show_menu 开头的 clear 会立即清掉操作输出
     read -n 1 -s -r -p "按任意键返回主菜单..."
 done
-# test
