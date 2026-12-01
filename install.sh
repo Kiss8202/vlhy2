@@ -22,8 +22,8 @@ PERSISTENT_INFO_FILE="${SINGBOX_CONFIG_DIR}/.last_singbox_script_info"
 # 修改这里即可改变安装节点时提示的默认端口，无需改下方函数
 DEFAULT_REALITY_PORT="${DEFAULT_REALITY_PORT:-443}"       # Reality (VLESS+Vision)
 DEFAULT_HYSTERIA_PORT="${DEFAULT_HYSTERIA_PORT:-8443}"    # Hysteria2 (UDP)
-DEFAULT_VLESS_TLS_PORT="${DEFAULT_VLESS_TLS_PORT:-2053}"  # VLESS + TLS (ws/grpc/httpupgrade)
-DEFAULT_ANYTLS_PORT="${DEFAULT_ANYTLS_PORT:-55555}"        # AnyTLS
+DEFAULT_VLESS_TLS_PORT="${DEFAULT_VLESS_TLS_PORT:-8444}"  # VLESS + TLS (ws/grpc/httpupgrade)
+DEFAULT_ANYTLS_PORT="${DEFAULT_ANYTLS_PORT:-8445}"        # AnyTLS
 DEFAULT_SOCKS5_PORT="${DEFAULT_SOCKS5_PORT:-1080}"        # SOCKS5 落地
 
 DEFAULT_HYSTERIA_MASQUERADE_CN="www.washington.edu"
@@ -1014,6 +1014,12 @@ EXTEOF
     info "  根 CA: ${ca_pem}（客户端可导入以启用 Pinning）"
 }
 
+get_hy2_cert_fp() {
+    [ -f "$HYSTERIA_CERT_PEM" ] || { echo ""; return; }
+    openssl x509 -in "$HYSTERIA_CERT_PEM" -noout -fingerprint -sha256 2>/dev/null \
+        | sed 's/.*=//' | tr -d ':' | tr 'A-Z' 'a-z'
+}
+
 get_vless_tls_cert_fp() {
     [ -f "$VLESS_TLS_CERT_PEM" ] || { echo ""; return; }
     openssl x509 -in "$VLESS_TLS_CERT_PEM" -noout -fingerprint -sha256 2>/dev/null \
@@ -1379,7 +1385,10 @@ display_and_store_config_info() {
         local pass="${NODE_HY2_PASSWORD[$port]}"
         local obfs="${NODE_HY2_OBFS[$port]:-}"
         local sni="${NODE_HY2_SNI[$port]:-}"
-        local link="hy2://${pass}@${h}:${port}?sni=${sni}&alpn=h3&insecure=1"
+        local fp
+        fp=$(get_hy2_cert_fp)
+        local link="hy2://${pass}@${h}:${port}?sni=${sni}&alpn=h3"
+        [ -n "$fp" ] && link="${link}&pinSHA256=${fp}"
         [ -n "$obfs" ] && link="${link}&obfs=salamander&obfs-password=${obfs}"
         echo "${link}#Hy2-${port}-${ip}"
     }
@@ -2181,13 +2190,19 @@ show_all_node_links() {
         echo "[Hysteria2 - 端口 $p]"
         if [ -n "$LAST_SERVER_IP4" ]; then
             h4=$(format_host_for_uri "$LAST_SERVER_IP4")
-            l4="hy2://${pass}@${h4}:${p}?sni=${sni}&alpn=h3&insecure=1"
+            local _fp
+            _fp=$(get_hy2_cert_fp)
+            l4="hy2://${pass}@${h4}:${p}?sni=${sni}&alpn=h3"
+            [ -n "$_fp" ] && l4="${l4}&pinSHA256=${_fp}"
             [ -n "$obfs" ] && l4="${l4}&obfs=salamander&obfs-password=${obfs}"
             echo "IPv4: ${l4}#Hy2-${p}-${LAST_SERVER_IP4}"
         fi
         if [ -n "$LAST_SERVER_IP6" ]; then
             h6=$(format_host_for_uri "$LAST_SERVER_IP6")
-            l6="hy2://${pass}@${h6}:${p}?sni=${sni}&alpn=h3&insecure=1"
+            local _fp6
+            _fp6=$(get_hy2_cert_fp)
+            l6="hy2://${pass}@${h6}:${p}?sni=${sni}&alpn=h3"
+            [ -n "$_fp6" ] && l6="${l6}&pinSHA256=${_fp6}"
             [ -n "$obfs" ] && l6="${l6}&obfs=salamander&obfs-password=${obfs}"
             echo "IPv6: ${l6}#Hy2-${p}-${LAST_SERVER_IP6}"
         fi
