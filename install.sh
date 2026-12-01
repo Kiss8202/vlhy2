@@ -59,7 +59,6 @@ declare -A NODE_REALITY_PUBLIC_KEY=()
 declare -A NODE_REALITY_SNI=()
 declare -A NODE_REALITY_SHORT_ID=()
 declare -A NODE_REALITY_FP=()
-LAST_HY2_OBFS_PASSWORD=""
 
 # 入站/出站 IP 模式：v4 / v6 / both
 INBOUND_MODE="${INBOUND_MODE:-both}"
@@ -310,14 +309,20 @@ ensure_sb_shortcut() {
     script_path=$(readlink -f "$0" 2>/dev/null || echo "$0")
 
     # pipe 方式运行（curl | bash）无法定位脚本，跳过
-    if [ "$script_path" == "/dev/fd/"* ] || [ "$script_path" == "-" ] || [ ! -f "$script_path" ]; then
+    if [[ "$script_path" == "/dev/fd/"* || "$script_path" == "-" ]] || [ ! -f "$script_path" ]; then
         return 0
     fi
 
     # sb 已存在且指向当前脚本 → 无需更新
     if [ -x "$sb_path" ]; then
-        local sb_target=""
-        sb_target=$(grep -oP 'exec\s+(sudo\s+)?bash\s+\K\S+' "$sb_path" 2>/dev/null | head -1) || sb_target=""
+        # 纯 bash 解析（不用 grep -P，busybox/Alpine 无 PCRE 支持）
+        local sb_target="" _sb_line
+        _sb_line=$(grep -m1 '^exec ' "$sb_path" 2>/dev/null || true)
+        # _sb_line 形如: exec [sudo ]bash /path/to/script "$@"
+        sb_target="${_sb_line#exec }"
+        sb_target="${sb_target#sudo }"
+        sb_target="${sb_target#bash }"
+        sb_target="${sb_target%% *}"
         if [ "$sb_target" == "$script_path" ]; then
             return 0
         fi
@@ -823,7 +828,8 @@ install_singbox_core() {
     local tmp_script
     tmp_script=$(mktemp)
     # 函数返回或脚本退出（含 Ctrl+C）时清理临时文件
-    trap 'rm -f "$tmp_script"; trap - RETURN' RETURN
+    trap 'rm -f "$tmp_script"; trap - RETURN EXIT' RETURN
+    trap 'rm -f "$tmp_script"' EXIT
 
     if ! curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 60 "$install_script_url" -o "$tmp_script"; then
         error "下载 Sing-box 安装脚本失败。"
@@ -852,7 +858,9 @@ generate_self_signed_cert() {
         local existing_cn
         existing_cn=$(openssl x509 -in "$HYSTERIA_CERT_PEM" -noout -subject 2>/dev/null | sed -n 's/.*CN[[:space:]]*=[[:space:]]*\([^,]*\).*/\1/p' || true)
         if [ "$existing_cn" == "$domain_cn" ]; then
-            if openssl x509 -in "$HYSTERIA_CERT_PEM" -noout -text 2>/dev/null | grep -q "Subject Alternative Name"; then
+            local _san_text
+            _san_text=$(openssl x509 -in "$HYSTERIA_CERT_PEM" -noout -text 2>/dev/null | grep "Subject Alternative Name" || true)
+            if [ -n "$_san_text" ]; then
                 info "证书 CN ($existing_cn) 与目标 ($domain_cn) 匹配，跳过重新生成。"
                 return 0
             fi
@@ -1858,7 +1866,7 @@ install_node_menu() {
         echo "  0. 返回"
         echo "================================================"
         local c
-        read -rp "请选择 [0-4]: " c
+        read -rp "请选择 [0-5]: " c
         case "$c" in
             1) install_reality_only ;;
             2) install_vless_tls ;;
@@ -1921,6 +1929,12 @@ uninstall_singbox() {
         info "正在删除 systemd 服务文件: ${SINGBOX_SERVICE_FILE}"
         rm -f "$SINGBOX_SERVICE_FILE"
         svc_daemon_reload
+    fi
+
+    # OpenRC 系统的服务文件
+    if [ "$INIT_SYSTEM" == "openrc" ] && [ -f /etc/init.d/sing-box ]; then
+        info "正在删除 OpenRC 服务文件: /etc/init.d/sing-box"
+        rm -f /etc/init.d/sing-box
     fi
 
     local singbox_exe_to_remove=""
@@ -2065,11 +2079,19 @@ delete_node() {
     fi
 
     if [ -f "$SINGBOX_CONFIG_FILE" ]; then
-        jq --arg ht "hy2-in-${del_port}" --arg vt "vless-in-${del_port}" --arg vtt "vless-tls-in-${del_port}" --arg st "socks-in-${del_port}" --arg at "anytls-in-${del_port}" \
+        local _del_tmp="${SINGBOX_CONFIG_FILE}.tmp"
+        if jq --arg ht "hy2-in-${del_port}" --arg vt "vless-in-${del_port}" --arg vtt "vless-tls-in-${del_port}" --arg st "socks-in-${del_port}" --arg at "anytls-in-${del_port}" \
            '.inbounds |= map(select(.tag != $ht and .tag != $vt and .tag != $vtt and .tag != $st and .tag != $at))' \
-           "$SINGBOX_CONFIG_FILE" > "$SINGBOX_CONFIG_FILE.tmp" \
-           && mv "$SINGBOX_CONFIG_FILE.tmp" "$SINGBOX_CONFIG_FILE"
-        chmod 600 "$SINGBOX_CONFIG_FILE"
+           "$SINGBOX_CONFIG_FILE" > "$_del_tmp" 2>/dev/null; then
+            mv -f "$_del_tmp" "$SINGBOX_CONFIG_FILE"
+            chmod 600 "$SINGBOX_CONFIG_FILE"
+        else
+            rm -f "$_del_tmp" 2>/dev/null || true
+            error "从配置文件移除该节点失败（配置文件可能损坏）。"
+            warn "节点信息已从持久化记录移除，但 ${SINGBOX_CONFIG_FILE} 未修改，服务内该端口可能仍在运行。"
+            save_persistent_info
+            return 1
+        fi
     fi
 
     if $SINGBOX_CMD check -c "$SINGBOX_CONFIG_FILE"; then
@@ -2105,6 +2127,10 @@ uninstall_all() {
     if [ -f "$SINGBOX_SERVICE_FILE" ]; then
         rm -f "$SINGBOX_SERVICE_FILE"
     fi
+    # OpenRC 系统的服务文件
+    if [ "$INIT_SYSTEM" == "openrc" ] && [ -f /etc/init.d/sing-box ]; then
+        rm -f /etc/init.d/sing-box
+    fi
     # 同时删除官方 install.sh 留下的 drop-in，避免下次装时 203/EXEC
     if [ -d "/etc/systemd/system/sing-box.service.d" ]; then
         rm -f /etc/systemd/system/sing-box.service.d/*.conf
@@ -2135,7 +2161,9 @@ uninstall_all() {
 
 # --- 节点信息子菜单 ---
 show_all_node_links() {
-    if [ ${#NODE_HY2_PASSWORD[@]} -eq 0 ] && [ ${#NODE_REALITY_UUID[@]} -eq 0 ]; then
+    if [ ${#NODE_HY2_PASSWORD[@]} -eq 0 ] && [ ${#NODE_REALITY_UUID[@]} -eq 0 ] \
+       && [ ${#NODE_VLESS_TLS_UUID[@]} -eq 0 ] && [ ${#NODE_SOCKS5_USER[@]} -eq 0 ] \
+       && [ ${#NODE_ANYTLS_PASSWORD[@]} -eq 0 ]; then
         warn "当前没有任何节点信息。请先安装节点。"
         return
     fi
@@ -2280,17 +2308,19 @@ node_info_menu() {
                     warn "当前没有 AnyTLS 节点"; read -n 1 -s -r -p "按任意键继续..."
                 else
                     echo ""
+                    local -a _ports=()
                     local _i=1 _p
                     for _p in "${!NODE_ANYTLS_PASSWORD[@]}"; do
                         echo "  [$_i] 端口 $_p"
+                        _ports+=("$_p")
                         _i=$((_i+1))
                     done
                     local _sel
-                    read -rp "选择要导出的端口: " _sel
-                    if [[ "$_sel" =~ ^[0-9]+$ ]] && [ -n "${NODE_ANYTLS_PASSWORD[$_sel]:-}" ]; then
-                        export_anytls_client_config "$_sel"
+                    read -rp "选择要导出的节点序号: " _sel
+                    if [[ "$_sel" =~ ^[0-9]+$ ]] && (( _sel >= 1 && _sel <= ${#_ports[@]} )); then
+                        export_anytls_client_config "${_ports[$((_sel-1))]}"
                     else
-                        error "无效端口"
+                        error "无效序号"
                     fi
                     read -n 1 -s -r -p "按任意键继续..."
                 fi
@@ -2628,13 +2658,18 @@ rebuild_route_and_outbounds() {
     done
     local rules
     rules=$(_relay_build_rules_json "")
-    jq --argjson ob "$ob" --argjson rules "$rules" '
+    local _rb_tmp="${SINGBOX_CONFIG_FILE}.tmp"
+    if ! jq --argjson ob "$ob" --argjson rules "$rules" '
         walk(if type == "object" then del(.domain_strategy) else . end)
         | .dns = {servers: [{type: "local", tag: "local"}]}
         | .outbounds = $ob
         | .route = {rules: $rules, final: "direct"}
-    ' "$SINGBOX_CONFIG_FILE" > "${SINGBOX_CONFIG_FILE}.tmp" \
-       && mv "${SINGBOX_CONFIG_FILE}.tmp" "$SINGBOX_CONFIG_FILE"
+    ' "$SINGBOX_CONFIG_FILE" > "$_rb_tmp" 2>/dev/null; then
+        rm -f "$_rb_tmp" 2>/dev/null || true
+        error "路由重建失败（jq 处理 ${SINGBOX_CONFIG_FILE} 出错），配置未被修改。"
+        return 1
+    fi
+    mv -f "$_rb_tmp" "$SINGBOX_CONFIG_FILE"
     chmod 600 "$SINGBOX_CONFIG_FILE"
     if $SINGBOX_CMD check -c "$SINGBOX_CONFIG_FILE" >/dev/null 2>&1; then
         svc_restart
@@ -3533,25 +3568,27 @@ export_anytls_client_config() {
     info "根 CA 已导出: $ca_path"
 
     # 2. 生成 sing-box 客户端配置（含 Pinning）
-    cat > "$cfg_path" <<CFGEOF
-{
-  "outbounds": [
-    {
-      "type": "anytls",
-      "tag": "anytls-pinning",
-      "server": "${server_ip}",
-      "server_port": ${anytls_port},
-      "password": "${password}",
-      "tls": {
-        "enabled": true,
-        "server_name": "${sni}",
-        "certificate_path": "/path/to/anytls-ca.pem"
-      }
-    }
-  ]
-}
-CFGEOF
-    chmod 644 "$cfg_path"
+    # 用 jq --arg 构造，避免用户自定义密码含 " 或 \ 时破坏 JSON
+    if ! jq -n --arg server "$server_ip" --argjson port "$anytls_port" \
+        --arg password "$password" --arg sni "$sni" '{
+            outbounds: [{
+                type: "anytls",
+                tag: "anytls-pinning",
+                server: $server,
+                server_port: $port,
+                password: $password,
+                tls: {
+                    enabled: true,
+                    server_name: $sni,
+                    certificate_path: "/path/to/anytls-ca.pem"
+                }
+            }]
+        }' > "$cfg_path"; then
+        error "生成客户端配置失败（jq 错误）"
+        rm -f "$cfg_path"
+        return 1
+    fi
+    chmod 600 "$cfg_path"
     info "sing-box 客户端配置已导出: $cfg_path"
 
     echo ""
