@@ -2,7 +2,28 @@ const main = (config, profileName) => {
   // ================= 0. 快捷自定义区（随时在此增删域名，无需改动下方代码） =================
   // 强制走直连的域名（如国内小众网站、DeepSeek 等）
   const customDirectList = [
-    "deepseek.com"
+    "deepseek.com",
+    // 大陆抖音核心与视频分发域名
+    "douyin.com",
+    "douyincdn.com",
+    "douyinpic.com",
+    "douyinstatic.com",
+    "douyinvod.com",
+    "iesdouyin.com",
+    "amemv.com",
+    // 红果免费短剧/漫剧（番茄系）核心与静态资源域名
+    "hongguoduanju.com",
+    "hongguomj.com",
+    "fqnovel.com",
+    "fqnovelstatic.com",
+    "changdunovel.com",
+    "novelfm.com",
+    // 字节跳动国内通用图片/API/静态组件域名
+    "snssdk.com",
+    "bytedance.com",
+    "byteimg.com",
+    "bytegecko.com",
+    "zijieapi.com"
   ];
 
   // 强制走代理的域名（如未被规则收录的冷门海外工具站）
