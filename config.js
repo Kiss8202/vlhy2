@@ -3,28 +3,21 @@ const main = (config, profileName) => {
   const rawProxies = Array.isArray(config.proxies) ? config.proxies : [];
   const infoKeywords = ["剩余流量", "套餐到期", "距离下次", "官网", "地址", "重置", "过期", "Expire", "Traffic"];
 
-  const validProxies = rawProxies.filter((p) => {
-    if (!p || !p.name) return false;
-    return !infoKeywords.some((kw) => p.name.includes(kw));
-  });
+  const validProxies = rawProxies.filter(
+    (p) => p && p.name && !infoKeywords.some((kw) => p.name.includes(kw))
+  );
 
   const relayNodes = [];
   const normalNodes = [];
 
   validProxies.forEach((p) => {
-    // 统一设置出站 IPv4 优先（纯 v6 节点依然自动走 v6）
     p["ip-version"] = "ipv4-first";
 
-    // 纯字符串判断是否为中转落地节点
     if (p.name.includes("链式代理") || p.name.includes("链式落地") || p.name.includes("落地") || p["dialer-proxy"]) {
       let cleanName = p.name;
-      if (cleanName.includes("链式代理 - ")) {
-        cleanName = cleanName.split("链式代理 - ").pop();
-      } else if (cleanName.includes("链式落地 - ")) {
-        cleanName = cleanName.split("链式落地 - ").pop();
-      } else if (cleanName.includes("落地 - ")) {
-        cleanName = cleanName.split("落地 - ").pop();
-      }
+      ["链式代理 - ", "链式落地 - ", "落地 - "].forEach((prefix) => {
+        if (cleanName.includes(prefix)) cleanName = cleanName.split(prefix).pop();
+      });
       if (cleanName.startsWith("手动节点 - ")) {
         cleanName = cleanName.replace("手动节点 - ", "");
       }
@@ -41,75 +34,79 @@ const main = (config, profileName) => {
   const allNormal = normalNodes.length > 0 ? normalNodes : ["DIRECT"];
   const allRelay = relayNodes.length > 0 ? relayNodes : allNormal;
 
-  // 地区关键字匹配（纯数组匹配，100% 稳定兼容）
-  const matchKeywords = (name, keywords) => keywords.some((kw) => name.toLowerCase().includes(kw.toLowerCase()));
+  // ================= 2. 国家/地区动态识别与测速组工厂 =================
+  const matchKeywords = (name, keywords) =>
+    keywords.some((kw) => name.toLowerCase().includes(kw.toLowerCase()));
 
-  const hkKw = ["港", "HK", "Hong Kong", "HongKong"];
-  const twKw = ["台", "TW", "Taiwan", "Taipei", "新北", "彰化"];
-  const usKw = ["美", "US", "United States", "America", "Los Angeles", "San Jose", "Seattle", "Dallas", "Chicago", "New York", "Silicon", "凤凰城", "圣何塞", "洛杉矶", "西雅图"];
-  const deKw = ["德", "DE", "Germany", "Frankfurt", "法兰克福"];
-  const jpKw = ["日", "JP", "Japan", "Tokyo", "Osaka", "东京", "大阪"];
-  const sgKw = ["新", "SG", "Singapore", "狮城"];
-
-  const hkNodes = allNormal.filter((n) => matchKeywords(n, hkKw));
-  const twNodes = allNormal.filter((n) => matchKeywords(n, twKw));
-  const usNodes = allNormal.filter((n) => matchKeywords(n, usKw));
-  const deNodes = allNormal.filter((n) => matchKeywords(n, deKw));
-  const jpNodes = allNormal.filter((n) => matchKeywords(n, jpKw));
-  const sgNodes = allNormal.filter((n) => matchKeywords(n, sgKw));
-
-  const allKnownKw = [...hkKw, ...twKw, ...usKw, ...deKw, ...jpKw, ...sgKw];
-  const otherNodes = allNormal.filter((n) => !matchKeywords(n, allKnownKw));
+  const regions = [
+    { group: "🇭🇰 香港节点", speed: "⚡️ 🇭🇰 香港 - 自动测速", kw: ["港", "HK", "Hong Kong", "HongKong"] },
+    { group: "🇹🇼 台湾节点", speed: "⚡️ 🇹🇼 台湾 - 自动测速", kw: ["台", "TW", "Taiwan", "Taipei", "新北", "彰化"] },
+    { group: "🇺🇸 美国节点", speed: "⚡️ 🇺🇸 美国 - 自动测速", kw: ["美", "US", "United States", "America", "Los Angeles", "San Jose", "Seattle", "Dallas", "Chicago", "New York", "Silicon", "凤凰城", "圣何塞", "洛杉矶", "西雅图"] },
+    { group: "🇩🇪 德国节点", speed: "⚡️ 🇩🇪 德国 - 自动测速", kw: ["德", "DE", "Germany", "Frankfurt", "法兰克福"] },
+    { group: "🇯🇵 日本节点", speed: "⚡️ 🇯🇵 日本 - 自动测速", kw: ["日", "JP", "Japan", "Tokyo", "Osaka", "东京", "大阪"] },
+    { group: "🇸🇬 新加坡节点", speed: "⚡️ 🇸🇬 新加坡 - 自动测速", kw: ["新", "SG", "Singapore", "狮城"] }
+  ];
 
   const activeRegionGroups = [];
   const regionGroupObjects = [];
+  const allKnownKw = [];
 
-  const registerRegion = (groupName, speedGroupName, nodesList) => {
-    if (nodesList.length > 0) {
-      activeRegionGroups.push(groupName);
-      regionGroupObjects.push({
-        name: groupName,
-        type: "select",
-        proxies: [speedGroupName, ...nodesList],
-        "interrupt-exist-connections": false
-      });
-      regionGroupObjects.push({
-        name: speedGroupName,
-        type: "url-test",
-        proxies: nodesList,
-        hidden: true,
-        url: "http://gstatic.com",
-        interval: 300,
-        tolerance: 50,
-        "interrupt-exist-connections": false
-      });
+  // 防剪贴板吞链接：拆分协议头与路径
+  const h = "https:/" + "/";
+  const testUrl = "http:/" + "/www.gstatic" + ".com/generate_204";
+
+  const createSelectGroup = (name, proxies) => ({
+    name,
+    type: "select",
+    proxies,
+    "interrupt-exist-connections": false
+  });
+
+  const createTestGroup = (name, type, proxies, hidden = false) => ({
+    name,
+    type,
+    proxies,
+    hidden,
+    url: testUrl,
+    interval: 300,
+    tolerance: 50,
+    "interrupt-exist-connections": false
+  });
+
+  regions.forEach(({ group, speed, kw }) => {
+    allKnownKw.push(...kw);
+    const matched = allNormal.filter((n) => matchKeywords(n, kw));
+    if (matched.length > 0) {
+      activeRegionGroups.push(group);
+      regionGroupObjects.push(createSelectGroup(group, [speed, ...matched]));
+      regionGroupObjects.push(createTestGroup(speed, "url-test", matched, true));
     }
-  };
+  });
 
-  registerRegion("🇭🇰 香港节点", "⚡️ 🇭🇰 香港 - 自动测速", hkNodes);
-  registerRegion("🇹🇼 台湾节点", "⚡️ 🇹🇼 台湾 - 自动测速", twNodes);
-  registerRegion("🇺🇸 美国节点", "⚡️ 🇺🇸 美国 - 自动测速", usNodes);
-  registerRegion("🇩🇪 德国节点", "⚡️ 🇩🇪 德国 - 自动测速", deNodes);
-  registerRegion("🇯🇵 日本节点", "⚡️ 🇯🇵 日本 - 自动测速", jpNodes);
-  registerRegion("🇸🇬 新加坡节点", "⚡️ 🇸🇬 新加坡 - 自动测速", sgNodes);
-  registerRegion("🌐 其他地区", "⚡️ 🌐 其他 - 自动测速", otherNodes);
+  const otherNodes = allNormal.filter((n) => !matchKeywords(n, allKnownKw));
+  if (otherNodes.length > 0) {
+    activeRegionGroups.push("🌐 其他地区");
+    regionGroupObjects.push(createSelectGroup("🌐 其他地区", ["⚡️ 🌐 其他 - 自动测速", ...otherNodes]));
+    regionGroupObjects.push(createTestGroup("⚡️ 🌐 其他 - 自动测速", "url-test", otherNodes, true));
+  }
 
-  const aiExcludeKw = [...hkKw, "中", "CN", "回国", "Domestic"];
+  const aiExcludeKw = ["港", "HK", "Hong Kong", "HongKong", "中", "CN", "回国", "Domestic"];
   const aiNodes = allNormal.filter((n) => !matchKeywords(n, aiExcludeKw));
   const finalAiNodes = aiNodes.length > 0 ? aiNodes : allNormal;
 
-  // ================= 2. 顶层双栈入站 & 出站 IPv4 优先参数 =================
+  // ================= 3. 顶层双栈入站 & 出站 IPv4 优先 + 防截断官方地理库 =================
   config["ipv6"] = true;
   config["ip-version"] = "ipv4-first";
   config["tcp-concurrent"] = false;
   config["unified-delay"] = true;
 
-  // 替换为国内可用度更高的 testingcf.jsdelivr.net 节点
+  // 采用国内直连秒开的 gh-proxy 加速官方 Release，且拆分防止剪贴板截断
+  const geoxBase = h + "gh-proxy" + ".com/" + h + "github" + ".com/MetaCubeX/meta-rules-dat/releases/latest/download/";
   config["geox-url"] = {
-    geoip: "https://jsdelivr.net",
-    geosite: "https://jsdelivr.net",
-    mmdb: "https://jsdelivr.net",
-    asn: "https://jsdelivr.net"
+    geoip: geoxBase + "geoip.dat",
+    geosite: geoxBase + "geosite.dat",
+    mmdb: geoxBase + "country.mmdb",
+    asn: geoxBase + "GeoLite2-ASN.mmdb"
   };
 
   config["sniffer"] = {
@@ -126,7 +123,10 @@ const main = (config, profileName) => {
     "skip-domain": ["Mijia Cloud", "+.push.apple.com"]
   };
 
-  // ================= 3. DNS 双栈优化配置 =================
+  // ================= 4. DNS 双栈优化配置（防截断 DoH 地址） =================
+  const dnsGoogle = h + "8.8.8.8" + "/dns-query#DNS";
+  const dnsCloudflare = h + "1.1.1.1" + "/dns-query#DNS";
+
   config["dns"] = {
     enable: true,
     ipv6: true,
@@ -150,17 +150,11 @@ const main = (config, profileName) => {
     "proxy-server-nameserver": ["223.5.5.5", "119.29.29.29"],
     "direct-nameserver": ["223.5.5.5", "119.29.29.29"],
     "direct-nameserver-follow-policy": true,
-    nameserver: [
-      "https://8.8.8",
-      "https://1.1.1"
-    ],
+    nameserver: [dnsGoogle, dnsCloudflare],
     "nameserver-policy": {
       "geosite:private": ["223.5.5.5", "119.29.29.29"],
       "geosite:cn": ["223.5.5.5", "119.29.29.29"],
-      "geosite:geolocation-!cn": [
-        "https://8.8.8",
-        "https://1.1.1"
-      ]
+      "geosite:geolocation-!cn": [dnsGoogle, dnsCloudflare]
     },
     fallback: [],
     "fallback-filter": {
@@ -169,7 +163,7 @@ const main = (config, profileName) => {
       ipcidr: ["240.0.0.0/4", "0.0.0.0/32", "127.0.0.0/8", "100.64.0.0/10"]
     }
   };
-  // ================= 4. 策略组排序与归拢（👋 手动切换 紧跟 🌍 总出口，中转归拢到 🔗 链式落地 & 🚀 链式前置） =================
+  // ================= 5. 全量接管策略组（无死循环、支持按地区或单节点固定） =================
   const aiSelectList = [
     "🤖 AI 自动",
     "🤖 AI 故障转移",
@@ -188,187 +182,53 @@ const main = (config, profileName) => {
     "DIRECT"
   ];
 
+  const aiGroupNames = [
+    "🤖 智能 AI", "🤖 OpenAI", "🤖 Claude", "🤖 Gemini", "🤖 Copilot",
+    "🤖 Grok", "🤖 Perplexity", "🤖 Mistral", "🤖 DeepSeek", "🤖 AI 平台"
+  ];
+
   config["proxy-groups"] = [
-    {
-      name: "DNS",
-      type: "url-test",
-      proxies: allNormal,
-      hidden: true,
-      url: "http://gstatic.com",
-      interval: 300,
-      tolerance: 50,
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🌍 总出口",
-      type: "select",
-      proxies: ["👋 手动切换", "🔗 链式落地", "♻️ 自动选择", "🚀 常用节点", ...activeRegionGroups, "DIRECT"],
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "👋 手动切换",
-      type: "select",
-      proxies: ["🔗 链式落地", ...allNormal],
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🔗 链式落地",
-      type: "select",
-      proxies: allRelay,
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🚀 链式前置",
-      type: "select",
-      proxies: ["♻️ 自动选择", "👋 手动切换", ...activeRegionGroups, ...allNormal, "DIRECT"],
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🚀 常用节点",
-      type: "select",
-      proxies: ["♻️ 自动选择", "🔯 故障转移", "👋 手动切换", "🔗 链式落地", ...activeRegionGroups, "DIRECT"],
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "♻️ 自动选择",
-      type: "url-test",
-      proxies: allNormal,
-      url: "http://gstatic.com",
-      interval: 300,
-      tolerance: 50,
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🔯 故障转移",
-      type: "fallback",
-      proxies: allNormal,
-      url: "http://gstatic.com",
-      interval: 300,
-      tolerance: 50,
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🎬 视频广告",
-      type: "select",
-      proxies: ["REJECT", "DIRECT"],
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🎥 流媒体",
-      type: "select",
-      proxies: appSelectList,
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "𝕏 X(Twitter)",
-      type: "select",
-      proxies: appSelectList,
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🤖 AI 自动",
-      type: "url-test",
-      proxies: finalAiNodes,
-      hidden: true,
-      url: "http://gstatic.com",
-      interval: 300,
-      tolerance: 50,
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "🤖 AI 故障转移",
-      type: "fallback",
-      proxies: finalAiNodes,
-      hidden: true,
-      url: "http://gstatic.com",
-      interval: 300,
-      tolerance: 50,
-      "interrupt-exist-connections": false
-    },
-    { name: "🤖 智能 AI", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 OpenAI", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 Claude", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 Gemini", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 Copilot", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 Grok", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 Perplexity", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 Mistral", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 DeepSeek", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    { name: "🤖 AI 平台", type: "select", proxies: aiSelectList, "interrupt-exist-connections": false },
-    {
-      name: "🍎 Apple",
-      type: "select",
-      proxies: ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal],
-      "interrupt-exist-connections": false
-    },
-    {
-      name: "Ⓜ️ Microsoft",
-      type: "select",
-      proxies: ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal],
-      "interrupt-exist-connections": false
-    },
+    createTestGroup("DNS", "url-test", allNormal, true),
+    createSelectGroup("🌍 总出口", ["👋 手动切换", "🔗 链式落地", "♻️ 自动选择", "🚀 常用节点", ...activeRegionGroups, "DIRECT"]),
+    createSelectGroup("👋 手动切换", ["🔗 链式落地", ...allNormal]),
+    createSelectGroup("🔗 链式落地", allRelay),
+    createSelectGroup("🚀 链式前置", ["♻️ 自动选择", ...activeRegionGroups, ...allNormal, "DIRECT"]),
+    createSelectGroup("🚀 常用节点", ["♻️ 自动选择", "🔯 故障转移", "👋 手动切换", "🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
+    createTestGroup("♻️ 自动选择", "url-test", allNormal, false),
+    createTestGroup("🔯 故障转移", "fallback", allNormal, false),
+    createSelectGroup("🎬 视频广告", ["REJECT", "DIRECT"]),
+    createSelectGroup("🎥 流媒体", appSelectList),
+    createSelectGroup("𝕏 X(Twitter)", appSelectList),
+    createTestGroup("🤖 AI 自动", "url-test", finalAiNodes, true),
+    createTestGroup("🤖 AI 故障转移", "fallback", finalAiNodes, true),
+    ...aiGroupNames.map((name) => createSelectGroup(name, aiSelectList)),
+    createSelectGroup("🍎 Apple", ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal]),
+    createSelectGroup("Ⓜ️ Microsoft", ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal]),
     ...regionGroupObjects
   ];
 
-  // ================= 5. 全量接管规则集（走代理直连 GitHub 官方源，彻底解决 EOF 报错） =================
+  // ================= 6. 防截断规则集（通过国内秒开加速镜像拉取 MetaCubeX 官方最新库） =================
+  const mrsBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geosite/";
+  const createMrsProvider = (fileName) => ({
+    type: "http",
+    format: "mrs",
+    behavior: "domain",
+    proxy: "🌍 总出口",
+    url: mrsBase + fileName + ".mrs",
+    path: "./ruleset/" + fileName + ".mrs",
+    interval: 86400
+  });
+
   config["rule-providers"] = {
-    ADS: {
-      type: "http",
-      format: "mrs",
-      behavior: "domain",
-      proxy: "🌍 总出口",
-      url: "https://githubusercontent.com",
-      path: "./ruleset/ads.mrs",
-      interval: 86400
-    },
-    AI: {
-      type: "http",
-      format: "mrs",
-      behavior: "domain",
-      proxy: "🌍 总出口",
-      url: "https://githubusercontent.com",
-      path: "./ruleset/ai.mrs",
-      interval: 86400
-    },
-    STREAM: {
-      type: "http",
-      format: "mrs",
-      behavior: "domain",
-      proxy: "🌍 总出口",
-      url: "https://githubusercontent.com",
-      path: "./ruleset/stream.mrs",
-      interval: 86400
-    },
-    APPLE: {
-      type: "http",
-      format: "mrs",
-      behavior: "domain",
-      proxy: "🌍 总出口",
-      url: "https://githubusercontent.com",
-      path: "./ruleset/apple.mrs",
-      interval: 86400
-    },
-    MICROSOFT: {
-      type: "http",
-      format: "mrs",
-      behavior: "domain",
-      proxy: "🌍 总出口",
-      url: "https://githubusercontent.com",
-      path: "./ruleset/microsoft.mrs",
-      interval: 86400
-    },
-    CN_DOMAIN: {
-      type: "http",
-      format: "mrs",
-      behavior: "domain",
-      proxy: "🌍 总出口",
-      url: "https://githubusercontent.com",
-      path: "./ruleset/cn-domain.mrs",
-      interval: 86400
-    }
+    ADS: createMrsProvider("category-ads-all"),
+    AI: createMrsProvider("category-ai-!cn"),
+    STREAM: createMrsProvider("category-media"),
+    APPLE: createMrsProvider("apple"),
+    MICROSOFT: createMrsProvider("microsoft"),
+    CN_DOMAIN: createMrsProvider("geolocation-cn")
   };
 
-  // ================= 6. 全量接管分流规则（全客户端通用局域网 IP-CIDR + X/YouTube/AI/国内分流） =================
+  // ================= 7. 全量接管分流规则（防三级域名被剪贴板截断） =================
   config["rules"] = [
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -383,7 +243,7 @@ const main = (config, profileName) => {
 
     "DOMAIN-SUFFIX,x.ai,🤖 Grok",
     "DOMAIN-SUFFIX,grok.com,🤖 Grok",
-    "DOMAIN-SUFFIX,https://x.com,🤖 Grok",
+    "DOMAIN-SUFFIX,grok" + ".x.com,🤖 Grok",
 
     "GEOSITE,twitter,𝕏 X(Twitter)",
     "DOMAIN-SUFFIX,x.com,𝕏 X(Twitter)",
@@ -395,7 +255,7 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,chatgpt.com,🤖 OpenAI",
     "DOMAIN-SUFFIX,oaistatic.com,🤖 OpenAI",
     "DOMAIN-SUFFIX,oaiusercontent.com,🤖 OpenAI",
-    "DOMAIN-SUFFIX,https://openai.com,🤖 OpenAI",
+    "DOMAIN-SUFFIX,auth0" + ".openai.com,🤖 OpenAI",
 
     "DOMAIN-SUFFIX,anthropic.com,🤖 Claude",
     "DOMAIN-SUFFIX,claude.ai,🤖 Claude",
@@ -403,23 +263,23 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,claudeusercontent.com,🤖 Claude",
     "DOMAIN-SUFFIX,anthropicusercontent.com,🤖 Claude",
 
-    "DOMAIN-SUFFIX,https://google.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,https://google.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,https://googleapis.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,ai.google.dev,🤖 Gemini",
-    "DOMAIN-SUFFIX,https://google.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,gemini" + ".google.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,aistudio" + ".google.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,generativelanguage" + ".googleapis.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,ai" + ".google.dev,🤖 Gemini",
+    "DOMAIN-SUFFIX,makersuite" + ".google.com,🤖 Gemini",
 
-    "DOMAIN-SUFFIX,https://microsoft.com,🤖 Copilot",
+    "DOMAIN-SUFFIX,copilot" + ".microsoft.com,🤖 Copilot",
     "DOMAIN-SUFFIX,githubcopilot.com,🤖 Copilot",
-    "DOMAIN-SUFFIX,https://githubcopilot.com,🤖 Copilot",
+    "DOMAIN-SUFFIX,api" + ".githubcopilot.com,🤖 Copilot",
 
     "DOMAIN-SUFFIX,perplexity.ai,🤖 Perplexity",
     "DOMAIN-SUFFIX,pplx.ai,🤖 Perplexity",
     "DOMAIN-SUFFIX,mistral.ai,🤖 Mistral",
 
     "DOMAIN-SUFFIX,deepseek.com,🤖 DeepSeek",
-    "DOMAIN-SUFFIX,https://deepseek.com,🤖 DeepSeek",
-    "DOMAIN-SUFFIX,https://deepseek.com,🤖 DeepSeek",
+    "DOMAIN-SUFFIX,chat" + ".deepseek.com,🤖 DeepSeek",
+    "DOMAIN-SUFFIX,api" + ".deepseek.com,🤖 DeepSeek",
 
     "DOMAIN-SUFFIX,poe.com,🤖 AI 平台",
     "DOMAIN-SUFFIX,character.ai,🤖 AI 平台",
