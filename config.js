@@ -104,6 +104,7 @@ const main = (config, profileName) => {
   config["tcp-concurrent"] = false;
   config["unified-delay"] = true;
 
+  // 替换为国内可用度更高的 testingcf.jsdelivr.net 节点
   config["geox-url"] = {
     geoip: "https://jsdelivr.net",
     geosite: "https://jsdelivr.net",
@@ -309,13 +310,14 @@ const main = (config, profileName) => {
     ...regionGroupObjects
   ];
 
-  // ================= 5. 全量接管规则集（高效二进制 .mrs 格式） =================
+  // ================= 5. 全量接管规则集（走代理直连 GitHub 官方源，彻底解决 EOF 报错） =================
   config["rule-providers"] = {
     ADS: {
       type: "http",
       format: "mrs",
       behavior: "domain",
-      url: "https://jsdelivr.net",
+      proxy: "🌍 总出口",
+      url: "https://githubusercontent.com",
       path: "./ruleset/ads.mrs",
       interval: 86400
     },
@@ -323,7 +325,8 @@ const main = (config, profileName) => {
       type: "http",
       format: "mrs",
       behavior: "domain",
-      url: "https://jsdelivr.net",
+      proxy: "🌍 总出口",
+      url: "https://githubusercontent.com",
       path: "./ruleset/ai.mrs",
       interval: 86400
     },
@@ -331,7 +334,8 @@ const main = (config, profileName) => {
       type: "http",
       format: "mrs",
       behavior: "domain",
-      url: "https://jsdelivr.net",
+      proxy: "🌍 总出口",
+      url: "https://githubusercontent.com",
       path: "./ruleset/stream.mrs",
       interval: 86400
     },
@@ -339,7 +343,8 @@ const main = (config, profileName) => {
       type: "http",
       format: "mrs",
       behavior: "domain",
-      url: "https://jsdelivr.net",
+      proxy: "🌍 总出口",
+      url: "https://githubusercontent.com",
       path: "./ruleset/apple.mrs",
       interval: 86400
     },
@@ -347,7 +352,8 @@ const main = (config, profileName) => {
       type: "http",
       format: "mrs",
       behavior: "domain",
-      url: "https://jsdelivr.net",
+      proxy: "🌍 总出口",
+      url: "https://githubusercontent.com",
       path: "./ruleset/microsoft.mrs",
       interval: 86400
     },
@@ -355,13 +361,14 @@ const main = (config, profileName) => {
       type: "http",
       format: "mrs",
       behavior: "domain",
-      url: "https://jsdelivr.net",
+      proxy: "🌍 总出口",
+      url: "https://githubusercontent.com",
       path: "./ruleset/cn-domain.mrs",
       interval: 86400
     }
   };
 
-  // ================= 6. 全量接管分流规则（已移除 GEOIP,private 改用全客户端通用 IP-CIDR） =================
+  // ================= 6. 全量接管分流规则（全客户端通用局域网 IP-CIDR + X/YouTube/AI/国内分流） =================
   config["rules"] = [
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -376,7 +383,7 @@ const main = (config, profileName) => {
 
     "DOMAIN-SUFFIX,x.ai,🤖 Grok",
     "DOMAIN-SUFFIX,grok.com,🤖 Grok",
-    "DOMAIN-SUFFIX,://x.com,🤖 Grok",
+    "DOMAIN-SUFFIX,https://x.com,🤖 Grok",
 
     "GEOSITE,twitter,𝕏 X(Twitter)",
     "DOMAIN-SUFFIX,x.com,𝕏 X(Twitter)",
@@ -388,7 +395,7 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,chatgpt.com,🤖 OpenAI",
     "DOMAIN-SUFFIX,oaistatic.com,🤖 OpenAI",
     "DOMAIN-SUFFIX,oaiusercontent.com,🤖 OpenAI",
-    "DOMAIN-SUFFIX,://openai.com,🤖 OpenAI",
+    "DOMAIN-SUFFIX,https://openai.com,🤖 OpenAI",
 
     "DOMAIN-SUFFIX,anthropic.com,🤖 Claude",
     "DOMAIN-SUFFIX,claude.ai,🤖 Claude",
@@ -396,23 +403,23 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,claudeusercontent.com,🤖 Claude",
     "DOMAIN-SUFFIX,anthropicusercontent.com,🤖 Claude",
 
-    "DOMAIN-SUFFIX,://google.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,://google.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,://googleapis.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,https://google.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,https://google.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,https://googleapis.com,🤖 Gemini",
     "DOMAIN-SUFFIX,ai.google.dev,🤖 Gemini",
-    "DOMAIN-SUFFIX,://google.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,https://google.com,🤖 Gemini",
 
-    "DOMAIN-SUFFIX,://microsoft.com,🤖 Copilot",
+    "DOMAIN-SUFFIX,https://microsoft.com,🤖 Copilot",
     "DOMAIN-SUFFIX,githubcopilot.com,🤖 Copilot",
-    "DOMAIN-SUFFIX,://githubcopilot.com,🤖 Copilot",
+    "DOMAIN-SUFFIX,https://githubcopilot.com,🤖 Copilot",
 
     "DOMAIN-SUFFIX,perplexity.ai,🤖 Perplexity",
     "DOMAIN-SUFFIX,pplx.ai,🤖 Perplexity",
     "DOMAIN-SUFFIX,mistral.ai,🤖 Mistral",
 
     "DOMAIN-SUFFIX,deepseek.com,🤖 DeepSeek",
-    "DOMAIN-SUFFIX,://deepseek.com,🤖 DeepSeek",
-    "DOMAIN-SUFFIX,://deepseek.com,🤖 DeepSeek",
+    "DOMAIN-SUFFIX,https://deepseek.com,🤖 DeepSeek",
+    "DOMAIN-SUFFIX,https://deepseek.com,🤖 DeepSeek",
 
     "DOMAIN-SUFFIX,poe.com,🤖 AI 平台",
     "DOMAIN-SUFFIX,character.ai,🤖 AI 平台",
