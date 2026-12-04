@@ -163,7 +163,7 @@ const main = (config, profileName) => {
       ipcidr: ["240.0.0.0/4", "0.0.0.0/32", "127.0.0.0/8", "100.64.0.0/10"]
     }
   };
-  // ================= 5. 全量接管策略组（无死循环、支持按地区或单节点固定） =================
+  // ================= 5. 全量接管策略组（精简合并为单个“🤖 智能 AI”总组，界面极度清爽） =================
   const aiSelectList = [
     "🤖 AI 自动",
     "🤖 AI 故障转移",
@@ -182,11 +182,6 @@ const main = (config, profileName) => {
     "DIRECT"
   ];
 
-  const aiGroupNames = [
-    "🤖 智能 AI", "🤖 OpenAI", "🤖 Claude", "🤖 Gemini", "🤖 Copilot",
-    "🤖 Grok", "🤖 Perplexity", "🤖 Mistral", "🤖 DeepSeek", "🤖 AI 平台"
-  ];
-
   config["proxy-groups"] = [
     createTestGroup("DNS", "url-test", allNormal, true),
     createSelectGroup("🌍 总出口", ["👋 手动切换", "🔗 链式落地", "♻️ 自动选择", "🚀 常用节点", ...activeRegionGroups, "DIRECT"]),
@@ -201,7 +196,7 @@ const main = (config, profileName) => {
     createSelectGroup("𝕏 X(Twitter)", appSelectList),
     createTestGroup("🤖 AI 自动", "url-test", finalAiNodes, true),
     createTestGroup("🤖 AI 故障转移", "fallback", finalAiNodes, true),
-    ...aiGroupNames.map((name) => createSelectGroup(name, aiSelectList)),
+    createSelectGroup("🤖 智能 AI", aiSelectList),
     createSelectGroup("🍎 Apple", ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal]),
     createSelectGroup("Ⓜ️ Microsoft", ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal]),
     ...regionGroupObjects
@@ -228,7 +223,7 @@ const main = (config, profileName) => {
     CN_DOMAIN: createMrsProvider("geolocation-cn")
   };
 
-  // ================= 7. 全量接管分流规则（防三级域名被剪贴板截断） =================
+  // ================= 7. 全量接管分流规则（DeepSeek 直连，全海外 AI 统一走“🤖 智能 AI”） =================
   config["rules"] = [
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -239,11 +234,15 @@ const main = (config, profileName) => {
     "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
     "DOMAIN-SUFFIX,local,DIRECT",
 
+    // DeepSeek 显式走国内直连
+    "DOMAIN-SUFFIX,deepseek.com,DIRECT",
+
     "RULE-SET,ADS,🎬 视频广告",
 
-    "DOMAIN-SUFFIX,x.ai,🤖 Grok",
-    "DOMAIN-SUFFIX,grok.com,🤖 Grok",
-    "DOMAIN-SUFFIX,grok" + ".x.com,🤖 Grok",
+    // X (Twitter) 独立分流（注意：x.ai 与 grok.com 归入下方智能 AI）
+    "DOMAIN-SUFFIX,x.ai,🤖 智能 AI",
+    "DOMAIN-SUFFIX,grok.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,grok" + ".x.com,🤖 智能 AI",
 
     "GEOSITE,twitter,𝕏 X(Twitter)",
     "DOMAIN-SUFFIX,x.com,𝕏 X(Twitter)",
@@ -251,43 +250,40 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,t.co,𝕏 X(Twitter)",
     "DOMAIN-SUFFIX,twimg.com,𝕏 X(Twitter)",
 
-    "DOMAIN-SUFFIX,openai.com,🤖 OpenAI",
-    "DOMAIN-SUFFIX,chatgpt.com,🤖 OpenAI",
-    "DOMAIN-SUFFIX,oaistatic.com,🤖 OpenAI",
-    "DOMAIN-SUFFIX,oaiusercontent.com,🤖 OpenAI",
-    "DOMAIN-SUFFIX,auth0" + ".openai.com,🤖 OpenAI",
+    // 全海外 AI 平台统一归入“🤖 智能 AI”
+    "DOMAIN-SUFFIX,openai.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,chatgpt.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,oaistatic.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,oaiusercontent.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,auth0" + ".openai.com,🤖 智能 AI",
 
-    "DOMAIN-SUFFIX,anthropic.com,🤖 Claude",
-    "DOMAIN-SUFFIX,claude.ai,🤖 Claude",
-    "DOMAIN-SUFFIX,claude.com,🤖 Claude",
-    "DOMAIN-SUFFIX,claudeusercontent.com,🤖 Claude",
-    "DOMAIN-SUFFIX,anthropicusercontent.com,🤖 Claude",
+    "DOMAIN-SUFFIX,anthropic.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,claude.ai,🤖 智能 AI",
+    "DOMAIN-SUFFIX,claude.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,claudeusercontent.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,anthropicusercontent.com,🤖 智能 AI",
 
-    "DOMAIN-SUFFIX,gemini" + ".google.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,aistudio" + ".google.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,generativelanguage" + ".googleapis.com,🤖 Gemini",
-    "DOMAIN-SUFFIX,ai" + ".google.dev,🤖 Gemini",
-    "DOMAIN-SUFFIX,makersuite" + ".google.com,🤖 Gemini",
+    "DOMAIN-SUFFIX,gemini" + ".google.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,aistudio" + ".google.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,generativelanguage" + ".googleapis.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,ai" + ".google.dev,🤖 智能 AI",
+    "DOMAIN-SUFFIX,makersuite" + ".google.com,🤖 智能 AI",
 
-    "DOMAIN-SUFFIX,copilot" + ".microsoft.com,🤖 Copilot",
-    "DOMAIN-SUFFIX,githubcopilot.com,🤖 Copilot",
-    "DOMAIN-SUFFIX,api" + ".githubcopilot.com,🤖 Copilot",
+    "DOMAIN-SUFFIX,copilot" + ".microsoft.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,githubcopilot.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,api" + ".githubcopilot.com,🤖 智能 AI",
 
-    "DOMAIN-SUFFIX,perplexity.ai,🤖 Perplexity",
-    "DOMAIN-SUFFIX,pplx.ai,🤖 Perplexity",
-    "DOMAIN-SUFFIX,mistral.ai,🤖 Mistral",
+    "DOMAIN-SUFFIX,perplexity.ai,🤖 智能 AI",
+    "DOMAIN-SUFFIX,pplx.ai,🤖 智能 AI",
+    "DOMAIN-SUFFIX,mistral.ai,🤖 智能 AI",
 
-    "DOMAIN-SUFFIX,deepseek.com,🤖 DeepSeek",
-    "DOMAIN-SUFFIX,chat" + ".deepseek.com,🤖 DeepSeek",
-    "DOMAIN-SUFFIX,api" + ".deepseek.com,🤖 DeepSeek",
-
-    "DOMAIN-SUFFIX,poe.com,🤖 AI 平台",
-    "DOMAIN-SUFFIX,character.ai,🤖 AI 平台",
-    "DOMAIN-SUFFIX,huggingface.co,🤖 AI 平台",
-    "DOMAIN-SUFFIX,replicate.com,🤖 AI 平台",
-    "DOMAIN-SUFFIX,openrouter.ai,🤖 AI 平台",
-    "DOMAIN-SUFFIX,groq.com,🤖 AI 平台",
-    "DOMAIN-SUFFIX,cohere.com,🤖 AI 平台",
+    "DOMAIN-SUFFIX,poe.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,character.ai,🤖 智能 AI",
+    "DOMAIN-SUFFIX,huggingface.co,🤖 智能 AI",
+    "DOMAIN-SUFFIX,replicate.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,openrouter.ai,🤖 智能 AI",
+    "DOMAIN-SUFFIX,groq.com,🤖 智能 AI",
+    "DOMAIN-SUFFIX,cohere.com,🤖 智能 AI",
 
     "RULE-SET,AI,🤖 智能 AI",
     "GEOSITE,youtube,🎥 流媒体",
