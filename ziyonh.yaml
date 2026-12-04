@@ -1,0 +1,336 @@
+mixed-port: 7890
+allow-lan: false
+bind-address: 127.0.0.1
+ipv6: true
+ip-version: ipv4-first
+mode: rule
+log-level: info
+external-controller: 127.0.0.1:9090
+
+geox-url:
+  geoip: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat
+  geosite: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat
+  mmdb: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb
+  asn: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb
+
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  override-destination: true
+  sniff:
+    TLS:
+      ports:
+        - 443
+        - 8443
+    HTTP:
+      ports:
+        - 80
+        - 8080-8880
+      override-destination: true
+    QUIC:
+      ports:
+        - 443
+  skip-domain:
+    - Mijia Cloud
+    - +.push.apple.com
+
+dns:
+  enable: true
+  ipv6: true
+  prefer-ipv4: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: fdfe:dcba:9876::1/64
+  fake-ip-filter-mode: blacklist
+  fake-ip-filter:
+    - geosite:private
+    - geosite:cn
+    - geosite:category-ntp
+    - "*.lan"
+    - "*.local"
+    - localhost
+    - "*.arpa"
+  use-hosts: true
+  use-system-hosts: true
+  respect-rules: true
+
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+  direct-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  direct-nameserver-follow-policy: true
+
+  nameserver:
+    - https://8.8.8.8/dns-query#🌐 DNS 出口
+    - https://1.1.1.1/dns-query#🌐 DNS 出口
+    - https://[2001:4860:4860::8888]/dns-query#🌐 DNS 出口
+    - https://[2606:4700:4700::1111]/dns-query#🌐 DNS 出口
+
+  nameserver-policy:
+    geosite:private:
+      - 223.5.5.5
+      - 119.29.29.29
+    geosite:cn:
+      - 223.5.5.5
+      - 119.29.29.29
+    geosite:geolocation-!cn:
+      - https://8.8.8.8/dns-query#🌐 DNS 出口
+      - https://1.1.1.1/dns-query#🌐 DNS 出口
+
+rule-providers:
+  ADS:
+    type: http
+    format: mrs
+    behavior: domain
+    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs"
+    path: ./ruleset/ads.mrs
+    interval: 86400
+  AI:
+    type: http
+    format: mrs
+    behavior: domain
+    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ai-!cn.mrs"
+    path: ./ruleset/ai.mrs
+    interval: 86400
+  STREAM:
+    type: http
+    format: mrs
+    behavior: domain
+    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-media.mrs"
+    path: ./ruleset/stream.mrs
+    interval: 86400
+  APPLE:
+    type: http
+    format: mrs
+    behavior: domain
+    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple.mrs"
+    path: ./ruleset/apple.mrs
+    interval: 86400
+  MICROSOFT:
+    type: http
+    format: mrs
+    behavior: domain
+    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/microsoft.mrs"
+    path: ./ruleset/microsoft.mrs
+    interval: 86400
+  CN_DOMAIN:
+    type: http
+    format: mrs
+    behavior: domain
+    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-cn.mrs"
+    path: ./ruleset/cn-domain.mrs
+    interval: 86400
+
+proxies:
+  # ===== 替换为你自己的纯 IPv6 VPS =====
+  - name: "VPS-IPv6-01"
+    type: vless
+    server: "2001:db8::1"
+    port: 443
+    uuid: "your-uuid-here"
+    tls: true
+    servername: "your-sni.com"
+    network: tcp
+    udp: true
+
+  - name: "VPS-IPv6-02"
+    type: trojan
+    server: "2001:db8::2"
+    port: 443
+    password: "your-password"
+    sni: "your-sni.com"
+    udp: true
+
+proxy-groups:
+  - name: "🌍 总出口"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - DIRECT
+
+  - name: "🌐 DNS 出口"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - DIRECT
+
+  - name: "🎬 视频广告"
+    type: select
+    proxies:
+      - REJECT
+      - DIRECT
+      - "🌍 总出口"
+
+  - name: "🤖 OpenAI"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 Claude"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 Gemini"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 Copilot"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 Grok"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 Perplexity"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 Mistral"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 DeepSeek"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 AI 平台"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🤖 智能 AI"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🎥 流媒体"
+    type: select
+    proxies:
+      - "VPS-IPv6-01"
+      - "VPS-IPv6-02"
+      - "🌍 总出口"
+      - DIRECT
+
+  - name: "🍎 Apple"
+    type: select
+    proxies:
+      - DIRECT
+      - "🌍 总出口"
+
+  - name: "Ⓜ️ Microsoft"
+    type: select
+    proxies:
+      - DIRECT
+      - "🌍 总出口"
+
+rules:
+  - GEOSITE,private,DIRECT
+  - GEOIP,private,DIRECT,no-resolve
+
+  - RULE-SET,ADS,🎬 视频广告
+
+  - DOMAIN-SUFFIX,openai.com,🤖 OpenAI
+  - DOMAIN-SUFFIX,chatgpt.com,🤖 OpenAI
+  - DOMAIN-SUFFIX,oaistatic.com,🤖 OpenAI
+  - DOMAIN-SUFFIX,oaiusercontent.com,🤖 OpenAI
+  - DOMAIN-SUFFIX,auth0.openai.com,🤖 OpenAI
+
+  - DOMAIN-SUFFIX,anthropic.com,🤖 Claude
+  - DOMAIN-SUFFIX,claude.ai,🤖 Claude
+  - DOMAIN-SUFFIX,claude.com,🤖 Claude
+  - DOMAIN-SUFFIX,claudeusercontent.com,🤖 Claude
+  - DOMAIN-SUFFIX,anthropicusercontent.com,🤖 Claude
+
+  - DOMAIN-SUFFIX,gemini.google.com,🤖 Gemini
+  - DOMAIN-SUFFIX,aistudio.google.com,🤖 Gemini
+  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,🤖 Gemini
+  - DOMAIN-SUFFIX,ai.google.dev,🤖 Gemini
+  - DOMAIN-SUFFIX,makersuite.google.com,🤖 Gemini
+
+  - DOMAIN-SUFFIX,copilot.microsoft.com,🤖 Copilot
+  - DOMAIN-SUFFIX,githubcopilot.com,🤖 Copilot
+  - DOMAIN-SUFFIX,api.githubcopilot.com,🤖 Copilot
+
+  - DOMAIN-SUFFIX,x.ai,🤖 Grok
+  - DOMAIN-SUFFIX,grok.com,🤖 Grok
+  - DOMAIN-SUFFIX,grok.x.com,🤖 Grok
+
+  - DOMAIN-SUFFIX,perplexity.ai,🤖 Perplexity
+  - DOMAIN-SUFFIX,pplx.ai,🤖 Perplexity
+
+  - DOMAIN-SUFFIX,mistral.ai,🤖 Mistral
+
+  - DOMAIN-SUFFIX,deepseek.com,🤖 DeepSeek
+  - DOMAIN-SUFFIX,chat.deepseek.com,🤖 DeepSeek
+  - DOMAIN-SUFFIX,api.deepseek.com,🤖 DeepSeek
+
+  - DOMAIN-SUFFIX,poe.com,🤖 AI 平台
+  - DOMAIN-SUFFIX,character.ai,🤖 AI 平台
+  - DOMAIN-SUFFIX,huggingface.co,🤖 AI 平台
+  - DOMAIN-SUFFIX,replicate.com,🤖 AI 平台
+  - DOMAIN-SUFFIX,openrouter.ai,🤖 AI 平台
+  - DOMAIN-SUFFIX,groq.com,🤖 AI 平台
+  - DOMAIN-SUFFIX,cohere.com,🤖 AI 平台
+
+  - RULE-SET,AI,🤖 智能 AI
+  - RULE-SET,STREAM,🎥 流媒体
+  - RULE-SET,APPLE,🍎 Apple
+  - RULE-SET,MICROSOFT,Ⓜ️ Microsoft
+
+  - DOMAIN-SUFFIX,google.com,🌍 总出口
+  - DOMAIN-SUFFIX,github.com,🌍 总出口
+
+  - GEOSITE,cn,DIRECT
+  - RULE-SET,CN_DOMAIN,DIRECT
+  - DOMAIN-SUFFIX,cn,DIRECT
+  - GEOIP,CN,DIRECT
+
+  - MATCH,🌍 总出口
