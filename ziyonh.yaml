@@ -1,19 +1,19 @@
 mixed-port: 7890
 allow-lan: false
 bind-address: 127.0.0.1
-ipv6: true
-ip-version: ipv4-first
+ipv6: true                  # 允许双栈入站与纯 v6 出站
+ip-version: ipv4-first      # 全局默认出站 IPv4 优先
 mode: rule
 log-level: info
 external-controller: 127.0.0.1:9090
-tcp-concurrent: true
+tcp-concurrent: false       # 关闭并发抢跑，防止 v6 超时阻塞 v4
 unified-delay: true
 
 geox-url:
-  geoip: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat
-  geosite: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat
-  mmdb: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb
-  asn: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb
+  geoip: https://jsdelivr.net
+  geosite: https://jsdelivr.net
+  mmdb: https://jsdelivr.net
+  asn: https://jsdelivr.net
 
 sniffer:
   enable: true
@@ -34,11 +34,11 @@ sniffer:
 
 dns:
   enable: true
-  ipv6: true
-  prefer-ipv4: true
+  ipv6: true                # 允许解析 AAAA 记录（保证纯 v6 网站可解析）
+  prefer-ipv4: true         # 双栈域名优先返回 IPv4 结果
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
-  fake-ip-range6: fdfe:dcba:9876::1/64
+  # 已移除 fake-ip-range6，避免浏览器对双栈域名优先发起 v6 握手
   cache: true
   fake-ip-filter-mode: blacklist
   fake-ip-filter:
@@ -62,8 +62,8 @@ dns:
     - 119.29.29.29
   direct-nameserver-follow-policy: true
   nameserver:
-    - https://8.8.8.8/dns-query#🌐 DNS 出口
-    - https://1.1.1.1/dns-query#🌐 DNS 出口
+    - https://8.8.8🌐 DNS 出口
+    - https://1.1.1🌐 DNS 出口
   nameserver-policy:
     geosite:private:
       - 223.5.5.5
@@ -72,8 +72,14 @@ dns:
       - 223.5.5.5
       - 119.29.29.29
     geosite:geolocation-!cn:
-      - https://8.8.8.8/dns-query#🌐 DNS 出口
-      - https://1.1.1.1/dns-query#🌐 DNS 出口
+      - https://8.8.8🌐 DNS 出口
+      - https://1.1.1🌐 DNS 出口
+
+# 显式定义 DIRECT 节点，强制直连出站也严格遵循 IPv4 优先
+proxies:
+  - name: DIRECT
+    type: direct
+    ip-version: ipv4-first
 
 proxy-providers:
   Subscription:
@@ -81,9 +87,11 @@ proxy-providers:
     url: "https://替换成你的订阅链接"
     interval: 3600
     path: ./providers/subscription.yaml
+    override:
+      ip-version: ipv4-first # 强制订阅内所有代理节点连接与落地均 IPv4 优先
     health-check:
       enable: true
-      url: https://www.gstatic.com/generate_204
+      url: https://gstatic.com
       interval: 300
       tolerance: 50
 
@@ -94,7 +102,7 @@ proxy-groups:
     proxies: [DIRECT]
 
   - name: "🌐 DNS 出口"
-    type: select          # 关键：select，不是 url-test
+    type: select
     use: [Subscription]
     proxies: [DIRECT]
 
@@ -106,50 +114,62 @@ proxy-groups:
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 Claude"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 Gemini"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 Copilot"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 Grok"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 Perplexity"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 Mistral"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 DeepSeek"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 AI 平台"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🤖 智能 AI"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🎥 流媒体"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "🍎 Apple"
     type: select
     use: [Subscription]
     proxies: [DIRECT]
+
   - name: "Ⓜ️ Microsoft"
     type: select
     use: [Subscription]
@@ -160,42 +180,42 @@ rule-providers:
     type: http
     format: mrs
     behavior: domain
-    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs"
+    url: "https://jsdelivr.net"
     path: ./ruleset/ads.mrs
     interval: 86400
   AI:
     type: http
     format: mrs
     behavior: domain
-    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ai-!cn.mrs"
+    url: "https://jsdelivr.net"
     path: ./ruleset/ai.mrs
     interval: 86400
   STREAM:
     type: http
     format: mrs
     behavior: domain
-    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-media.mrs"
+    url: "https://jsdelivr.net"
     path: ./ruleset/stream.mrs
     interval: 86400
   APPLE:
     type: http
     format: mrs
     behavior: domain
-    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple.mrs"
+    url: "https://jsdelivr.net"
     path: ./ruleset/apple.mrs
     interval: 86400
   MICROSOFT:
     type: http
     format: mrs
     behavior: domain
-    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/microsoft.mrs"
+    url: "https://jsdelivr.net"
     path: ./ruleset/microsoft.mrs
     interval: 86400
   CN_DOMAIN:
     type: http
     format: mrs
     behavior: domain
-    url: "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-cn.mrs"
+    url: "https://jsdelivr.net"
     path: ./ruleset/cn-domain.mrs
     interval: 86400
 
@@ -209,7 +229,7 @@ rules:
   - DOMAIN-SUFFIX,chatgpt.com,🤖 OpenAI
   - DOMAIN-SUFFIX,oaistatic.com,🤖 OpenAI
   - DOMAIN-SUFFIX,oaiusercontent.com,🤖 OpenAI
-  - DOMAIN-SUFFIX,auth0.openai.com,🤖 OpenAI
+  - DOMAIN-SUFFIX,://openai.com,🤖 OpenAI
 
   - DOMAIN-SUFFIX,anthropic.com,🤖 Claude
   - DOMAIN-SUFFIX,claude.ai,🤖 Claude
@@ -217,27 +237,27 @@ rules:
   - DOMAIN-SUFFIX,claudeusercontent.com,🤖 Claude
   - DOMAIN-SUFFIX,anthropicusercontent.com,🤖 Claude
 
-  - DOMAIN-SUFFIX,gemini.google.com,🤖 Gemini
-  - DOMAIN-SUFFIX,aistudio.google.com,🤖 Gemini
-  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,🤖 Gemini
+  - DOMAIN-SUFFIX,://google.com,🤖 Gemini
+  - DOMAIN-SUFFIX,://google.com,🤖 Gemini
+  - DOMAIN-SUFFIX,://googleapis.com,🤖 Gemini
   - DOMAIN-SUFFIX,ai.google.dev,🤖 Gemini
-  - DOMAIN-SUFFIX,makersuite.google.com,🤖 Gemini
+  - DOMAIN-SUFFIX,://google.com,🤖 Gemini
 
-  - DOMAIN-SUFFIX,copilot.microsoft.com,🤖 Copilot
+  - DOMAIN-SUFFIX,://microsoft.com,🤖 Copilot
   - DOMAIN-SUFFIX,githubcopilot.com,🤖 Copilot
-  - DOMAIN-SUFFIX,api.githubcopilot.com,🤖 Copilot
+  - DOMAIN-SUFFIX,://githubcopilot.com,🤖 Copilot
 
   - DOMAIN-SUFFIX,x.ai,🤖 Grok
   - DOMAIN-SUFFIX,grok.com,🤖 Grok
-  - DOMAIN-SUFFIX,grok.x.com,🤖 Grok
+  - DOMAIN-SUFFIX,://x.com,🤖 Grok
 
   - DOMAIN-SUFFIX,perplexity.ai,🤖 Perplexity
   - DOMAIN-SUFFIX,pplx.ai,🤖 Perplexity
   - DOMAIN-SUFFIX,mistral.ai,🤖 Mistral
 
   - DOMAIN-SUFFIX,deepseek.com,🤖 DeepSeek
-  - DOMAIN-SUFFIX,chat.deepseek.com,🤖 DeepSeek
-  - DOMAIN-SUFFIX,api.deepseek.com,🤖 DeepSeek
+  - DOMAIN-SUFFIX,://deepseek.com,🤖 DeepSeek
+  - DOMAIN-SUFFIX,://deepseek.com,🤖 DeepSeek
 
   - DOMAIN-SUFFIX,poe.com,🤖 AI 平台
   - DOMAIN-SUFFIX,character.ai,🤖 AI 平台
