@@ -6,8 +6,8 @@ ip-version: ipv4-first
 mode: rule
 log-level: info
 external-controller: 127.0.0.1:9090
-unified-delay: true
 tcp-concurrent: true
+unified-delay: true
 
 geox-url:
   geoip: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat
@@ -39,10 +39,10 @@ dns:
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-range6: fdfe:dcba:9876::1/64
+  cache: true
   fake-ip-filter-mode: blacklist
   fake-ip-filter:
     - geosite:private
-    - geosite:cn
     - geosite:category-ntp
     - "*.lan"
     - "*.local"
@@ -75,13 +75,10 @@ dns:
       - https://8.8.8.8/dns-query#🌐 DNS 出口
       - https://1.1.1.1/dns-query#🌐 DNS 出口
 
-# ==================== 代理源（核心改动） ====================
 proxy-providers:
-  # 如果你需要把纯 IPv6 VPS 作为固定节点保留，可以在此处额外声明一个 inline 类型的 provider；
-  # 否则只保留下面这个 HTTP 订阅 provider 即可，由订阅转换动态注入。
   Subscription:
     type: http
-    url: "https://your-subscription-url-here"   # ← 替换为你的订阅链接，或由订阅转换动态生成
+    url: "https://替换成你的订阅链接"
     interval: 3600
     path: ./providers/subscription.yaml
     health-check:
@@ -90,38 +87,21 @@ proxy-providers:
       interval: 300
       tolerance: 50
 
-# ==================== 策略组 ====================
 proxy-groups:
-  # 总出口：手动选择，混用 provider 和 DIRECT
   - name: "🌍 总出口"
     type: select
     use: [Subscription]
-    proxies:
-      - DIRECT
+    proxies: [DIRECT]
 
-  # 自动选择：url-test 从订阅中优选低延迟节点
-  - name: "♻️ 自动选择"
-    type: url-test
-    use: [Subscription]
-    url: https://www.gstatic.com/generate_204
-    interval: 300
-    tolerance: 50
-    proxies:
-      - DIRECT
-
-  # DNS 出口：独立控制 DNS 走不走代理
   - name: "🌐 DNS 出口"
-    type: select
+    type: select          # 关键：select，不是 url-test
     use: [Subscription]
-    proxies:
-      - DIRECT
+    proxies: [DIRECT]
 
-  # 广告拦截：静态组，不依赖 provider
   - name: "🎬 视频广告"
     type: select
     proxies: [REJECT, DIRECT, "🌍 总出口"]
 
-  # AI / 服务专用出口，统一 use provider + DIRECT 回退
   - name: "🤖 OpenAI"
     type: select
     use: [Subscription]
@@ -175,7 +155,6 @@ proxy-groups:
     use: [Subscription]
     proxies: [DIRECT]
 
-# ==================== 规则集 ====================
 rule-providers:
   ADS:
     type: http
@@ -220,7 +199,6 @@ rule-providers:
     path: ./ruleset/cn-domain.mrs
     interval: 86400
 
-# ==================== 规则 ====================
 rules:
   - GEOSITE,private,DIRECT
   - GEOIP,private,DIRECT,no-resolve
@@ -280,6 +258,6 @@ rules:
   - GEOSITE,cn,DIRECT
   - RULE-SET,CN_DOMAIN,DIRECT
   - DOMAIN-SUFFIX,cn,DIRECT
-  - GEOIP,CN,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
 
   - MATCH,🌍 总出口
