@@ -100,7 +100,6 @@ const main = (config, profileName) => {
   config["tcp-concurrent"] = false;
   config["unified-delay"] = true;
 
-  // 采用国内直连秒开的 gh-proxy 加速官方 Release，且拆分防止剪贴板截断
   const geoxBase = h + "gh-proxy" + ".com/" + h + "github" + ".com/MetaCubeX/meta-rules-dat/releases/latest/download/";
   config["geox-url"] = {
     geoip: geoxBase + "geoip.dat",
@@ -123,7 +122,7 @@ const main = (config, profileName) => {
     "skip-domain": ["Mijia Cloud", "+.push.apple.com"]
   };
 
-  // ================= 4. DNS 双栈优化配置（防截断 DoH 地址） =================
+  // ================= 4. DNS 双栈优化配置 =================
   const dnsGoogle = h + "8.8.8.8" + "/dns-query#DNS";
   const dnsCloudflare = h + "1.1.1.1" + "/dns-query#DNS";
 
@@ -163,7 +162,7 @@ const main = (config, profileName) => {
       ipcidr: ["240.0.0.0/4", "0.0.0.0/32", "127.0.0.0/8", "100.64.0.0/10"]
     }
   };
-  // ================= 5. 全量接管策略组（精简合并为单个“🤖 智能 AI”总组，界面极度清爽） =================
+    // ================= 5. 全量接管策略组（已移除 Apple/Microsoft，合并 X 至流媒体，新增 TG & GitHub） =================
   const aiSelectList = [
     "🤖 AI 自动",
     "🤖 AI 故障转移",
@@ -193,37 +192,37 @@ const main = (config, profileName) => {
     createTestGroup("🔯 故障转移", "fallback", allNormal, false),
     createSelectGroup("🎬 视频广告", ["REJECT", "DIRECT"]),
     createSelectGroup("🎥 流媒体", appSelectList),
-    createSelectGroup("𝕏 X(Twitter)", appSelectList),
+    createSelectGroup("✈️ Telegram", appSelectList),
+    createSelectGroup("🐙 GitHub", appSelectList),
     createTestGroup("🤖 AI 自动", "url-test", finalAiNodes, true),
     createTestGroup("🤖 AI 故障转移", "fallback", finalAiNodes, true),
     createSelectGroup("🤖 智能 AI", aiSelectList),
-    createSelectGroup("🍎 Apple", ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal]),
-    createSelectGroup("Ⓜ️ Microsoft", ["DIRECT", "🚀 常用节点", "♻️ 自动选择", ...activeRegionGroups, ...allNormal]),
     ...regionGroupObjects
   ];
 
-  // ================= 6. 防截断规则集（通过国内秒开加速镜像拉取 MetaCubeX 官方最新库） =================
-  const mrsBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geosite/";
-  const createMrsProvider = (fileName) => ({
+  // ================= 6. 防截断规则集（精简为 5 个高频核心规则，含 Telegram 纯 IP 段） =================
+  const geositeBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geosite/";
+  const geoipBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geoip/";
+
+  const createMrsProvider = (baseUrl, fileName, behavior) => ({
     type: "http",
     format: "mrs",
-    behavior: "domain",
+    behavior,
     proxy: "🌍 总出口",
-    url: mrsBase + fileName + ".mrs",
+    url: baseUrl + fileName + ".mrs",
     path: "./ruleset/" + fileName + ".mrs",
     interval: 86400
   });
 
   config["rule-providers"] = {
-    ADS: createMrsProvider("category-ads-all"),
-    AI: createMrsProvider("category-ai-!cn"),
-    STREAM: createMrsProvider("category-media"),
-    APPLE: createMrsProvider("apple"),
-    MICROSOFT: createMrsProvider("microsoft"),
-    CN_DOMAIN: createMrsProvider("geolocation-cn")
+    ADS: createMrsProvider(geositeBase, "category-ads-all", "domain"),
+    AI: createMrsProvider(geositeBase, "category-ai-!cn", "domain"),
+    STREAM: createMrsProvider(geositeBase, "category-media", "domain"),
+    CN_DOMAIN: createMrsProvider(geositeBase, "geolocation-cn", "domain"),
+    TELEGRAM_IP: createMrsProvider(geoipBase, "telegram", "ipcidr")
   };
 
-  // ================= 7. 全量接管分流规则（DeepSeek 直连，全海外 AI 统一走“🤖 智能 AI”） =================
+  // ================= 7. 全量接管分流规则（X 合并进流媒体，新增 TG & GitHub，DeepSeek 直连） =================
   config["rules"] = [
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -239,18 +238,29 @@ const main = (config, profileName) => {
 
     "RULE-SET,ADS,🎬 视频广告",
 
-    // X (Twitter) 独立分流（注意：x.ai 与 grok.com 归入下方智能 AI）
+    // Telegram 域名 + 纯 IP 段分流
+    "GEOSITE,telegram,✈️ Telegram",
+    "DOMAIN-SUFFIX,t.me,✈️ Telegram",
+    "DOMAIN-SUFFIX,tdesktop.com,✈️ Telegram",
+    "DOMAIN-SUFFIX,telegra.ph,✈️ Telegram",
+    "DOMAIN-SUFFIX,telegram.me,✈️ Telegram",
+    "DOMAIN-SUFFIX,telegram.org,✈️ Telegram",
+    "DOMAIN-SUFFIX,telesco.pe,✈️ Telegram",
+    "RULE-SET,TELEGRAM_IP,✈️ Telegram,no-resolve",
+
+    // GitHub 独立分流
+    "GEOSITE,github,🐙 GitHub",
+    "DOMAIN-SUFFIX,github.com,🐙 GitHub",
+    "DOMAIN-SUFFIX,githubusercontent.com,🐙 GitHub",
+    "DOMAIN-SUFFIX,github.io,🐙 GitHub",
+    "DOMAIN-SUFFIX,githubassets.com,🐙 GitHub",
+    "DOMAIN-SUFFIX,ghcr.io,🐙 GitHub",
+
+    // 海外 AI 统一归入“🤖 智能 AI”（含 Grok / x.ai）
     "DOMAIN-SUFFIX,x.ai,🤖 智能 AI",
     "DOMAIN-SUFFIX,grok.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,grok" + ".x.com,🤖 智能 AI",
 
-    "GEOSITE,twitter,𝕏 X(Twitter)",
-    "DOMAIN-SUFFIX,x.com,𝕏 X(Twitter)",
-    "DOMAIN-SUFFIX,twitter.com,𝕏 X(Twitter)",
-    "DOMAIN-SUFFIX,t.co,𝕏 X(Twitter)",
-    "DOMAIN-SUFFIX,twimg.com,𝕏 X(Twitter)",
-
-    // 全海外 AI 平台统一归入“🤖 智能 AI”
     "DOMAIN-SUFFIX,openai.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,chatgpt.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,oaistatic.com,🤖 智能 AI",
@@ -286,13 +296,17 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,cohere.com,🤖 智能 AI",
 
     "RULE-SET,AI,🤖 智能 AI",
+
+    // 主流海外媒体统一走“🎥 流媒体”（已合并 X/Twitter 与 YouTube）
+    "GEOSITE,twitter,🎥 流媒体",
+    "DOMAIN-SUFFIX,x.com,🎥 流媒体",
+    "DOMAIN-SUFFIX,twitter.com,🎥 流媒体",
+    "DOMAIN-SUFFIX,t.co,🎥 流媒体",
+    "DOMAIN-SUFFIX,twimg.com,🎥 流媒体",
     "GEOSITE,youtube,🎥 流媒体",
     "RULE-SET,STREAM,🎥 流媒体",
-    "RULE-SET,APPLE,🍎 Apple",
-    "RULE-SET,MICROSOFT,Ⓜ️ Microsoft",
 
     "DOMAIN-SUFFIX,google.com,🌍 总出口",
-    "DOMAIN-SUFFIX,github.com,🌍 总出口",
 
     "GEOSITE,cn,DIRECT",
     "RULE-SET,CN_DOMAIN,DIRECT",
