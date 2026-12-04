@@ -1,11 +1,44 @@
 const main = (config, profileName) => {
-  // ================= 1. 动态读取订阅节点 & 重构“🔗 链式落地”与“🚀 链式前置” =================
+  // ================= 0. 快捷自定义区（随时在此增删域名，无需改动下方代码） =================
+  // 强制走直连的域名（如国内小众网站、DeepSeek 等）
+  const customDirectList = [
+    "deepseek.com"
+  ];
+
+  // 强制走代理的域名（如未被规则收录的冷门海外工具站）
+  const customProxyList = [
+    "google.com"
+  ];
+
+  // ================= 1. 动态读取订阅节点、协议美化 & 重构“🔗 链式落地”与“🚀 链式前置” =================
   const rawProxies = Array.isArray(config.proxies) ? config.proxies : [];
-  const infoKeywords = ["剩余流量", "套餐到期", "距离下次", "官网", "地址", "重置", "过期", "Expire", "Traffic"];
+  const invalidKeywords = [
+    "剩余流量", "套餐到期", "距离下次", "官网", "地址", "重置", "过期",
+    "Expire", "Traffic", "维护", "故障", "下线", "测试"
+  ];
 
   const validProxies = rawProxies.filter(
-    (p) => p && p.name && !infoKeywords.some((kw) => p.name.includes(kw))
+    (p) => p && p.name && !invalidKeywords.some((kw) => p.name.includes(kw))
   );
+
+  // 自动补全协议标签辅助函数
+  const tagProtocol = (proxy) => {
+    const typeMap = {
+      vless: "VLESS",
+      vmess: "VMess",
+      trojan: "Trojan",
+      ss: "SS",
+      ssr: "SSR",
+      hysteria2: "HY2",
+      hysteria: "HY",
+      tuic: "TUIC",
+      wireguard: "WG"
+    };
+    const tag = typeMap[(proxy.type || "").toLowerCase()];
+    if (!tag) return proxy.name;
+    if (proxy.name.toLowerCase().includes(tag.toLowerCase())) return proxy.name;
+    return "[" + tag + "] " + proxy.name;
+  };
 
   const relayNodes = [];
   const normalNodes = [];
@@ -13,6 +46,7 @@ const main = (config, profileName) => {
   validProxies.forEach((p) => {
     p["ip-version"] = "ipv4-first";
 
+    // 识别中转落地节点
     if (p.name.includes("链式代理") || p.name.includes("链式落地") || p.name.includes("落地") || p["dialer-proxy"]) {
       let cleanName = p.name;
       ["链式代理 - ", "链式落地 - ", "落地 - "].forEach((prefix) => {
@@ -21,10 +55,12 @@ const main = (config, profileName) => {
       if (cleanName.startsWith("手动节点 - ")) {
         cleanName = cleanName.replace("手动节点 - ", "");
       }
-      p.name = "🔗 链式落地 - " + cleanName.trim();
+      p.name = cleanName.trim();
+      p.name = "🔗 链式落地 - " + tagProtocol(p);
       p["dialer-proxy"] = "🚀 链式前置";
       relayNodes.push(p.name);
     } else {
+      p.name = tagProtocol(p);
       normalNodes.push(p.name);
     }
   });
@@ -34,7 +70,7 @@ const main = (config, profileName) => {
   const allNormal = normalNodes.length > 0 ? normalNodes : ["DIRECT"];
   const allRelay = relayNodes.length > 0 ? relayNodes : allNormal;
 
-  // ================= 2. 国家/地区动态识别与测速组工厂 =================
+  // ================= 2. 国家/地区动态识别与专属测速组工厂 =================
   const matchKeywords = (name, keywords) =>
     keywords.some((kw) => name.toLowerCase().includes(kw.toLowerCase()));
 
@@ -51,9 +87,10 @@ const main = (config, profileName) => {
   const regionGroupObjects = [];
   const allKnownKw = [];
 
-  // 防剪贴板吞链接：拆分协议头与路径
+  // 防剪贴板吞链接：拆分协议头与多级域名
   const h = "https:/" + "/";
-  const testUrl = "http:/" + "/www.gstatic" + ".com/generate_204";
+  const generalTestUrl = "http:/" + "/www.gstatic" + ".com/generate_204";
+  const aiTestUrl = h + "api" + "about:sanitized";
 
   const createSelectGroup = (name, proxies) => ({
     name,
@@ -62,12 +99,12 @@ const main = (config, profileName) => {
     "interrupt-exist-connections": false
   });
 
-  const createTestGroup = (name, type, proxies, hidden = false) => ({
+  const createTestGroup = (name, type, proxies, hidden = false, customUrl = generalTestUrl) => ({
     name,
     type,
     proxies,
     hidden,
-    url: testUrl,
+    url: customUrl,
     interval: 300,
     tolerance: 50,
     "interrupt-exist-connections": false
@@ -162,7 +199,7 @@ const main = (config, profileName) => {
       ipcidr: ["240.0.0.0/4", "0.0.0.0/32", "127.0.0.0/8", "100.64.0.0/10"]
     }
   };
-    // ================= 5. 全量接管策略组（已移除 Apple/Microsoft，合并 X 至流媒体，新增 TG & GitHub） =================
+  // ================= 5. 全量接管策略组（已移除“🚀 常用节点”，恢复“🌍 总出口”默认主导权） =================
   const aiSelectList = [
     "🤖 AI 自动",
     "🤖 AI 故障转移",
@@ -183,24 +220,25 @@ const main = (config, profileName) => {
 
   config["proxy-groups"] = [
     createTestGroup("DNS", "url-test", allNormal, true),
-    createSelectGroup("🌍 总出口", ["👋 手动切换", "🔗 链式落地", "♻️ 自动选择", "🚀 常用节点", ...activeRegionGroups, "DIRECT"]),
+    createSelectGroup("🌍 总出口", ["👋 手动切换", "🔗 链式落地", "♻️ 自动选择", ...activeRegionGroups, "DIRECT"]),
     createSelectGroup("👋 手动切换", ["🔗 链式落地", ...allNormal]),
     createSelectGroup("🔗 链式落地", allRelay),
     createSelectGroup("🚀 链式前置", ["♻️ 自动选择", ...activeRegionGroups, ...allNormal, "DIRECT"]),
-    createSelectGroup("🚀 常用节点", ["♻️ 自动选择", "🔯 故障转移", "👋 手动切换", "🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
     createTestGroup("♻️ 自动选择", "url-test", allNormal, false),
     createTestGroup("🔯 故障转移", "fallback", allNormal, false),
     createSelectGroup("🎬 视频广告", ["REJECT", "DIRECT"]),
     createSelectGroup("🎥 流媒体", appSelectList),
     createSelectGroup("✈️ Telegram", appSelectList),
     createSelectGroup("🐙 GitHub", appSelectList),
-    createTestGroup("🤖 AI 自动", "url-test", finalAiNodes, true),
-    createTestGroup("🤖 AI 故障转移", "fallback", finalAiNodes, true),
+    createTestGroup("🤖 AI 自动", "url-test", finalAiNodes, true, aiTestUrl),
+    createTestGroup("🤖 AI 故障转移", "fallback", finalAiNodes, true, aiTestUrl),
     createSelectGroup("🤖 智能 AI", aiSelectList),
+    // 关键修复：将“🌍 总出口”放在第一位，确保兜底流量默认跟随“🌍 总出口”的切换
+    createSelectGroup("🐟 漏网之鱼", ["🌍 总出口", "♻️ 自动选择", "👋 手动切换", "🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
     ...regionGroupObjects
   ];
 
-  // ================= 6. 防截断规则集（精简为 5 个高频核心规则，含 Telegram 纯 IP 段） =================
+  // ================= 6. 防截断规则集 =================
   const geositeBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geosite/";
   const geoipBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geoip/";
 
@@ -222,8 +260,9 @@ const main = (config, profileName) => {
     TELEGRAM_IP: createMrsProvider(geoipBase, "telegram", "ipcidr")
   };
 
-  // ================= 7. 全量接管分流规则（X 合并进流媒体，新增 TG & GitHub，DeepSeek 直连） =================
+  // ================= 7. 全量接管分流规则 =================
   config["rules"] = [
+    // 1. 本地局域网与保留地址直连
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
@@ -233,12 +272,22 @@ const main = (config, profileName) => {
     "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
     "DOMAIN-SUFFIX,local,DIRECT",
 
-    // DeepSeek 显式走国内直连
-    "DOMAIN-SUFFIX,deepseek.com,DIRECT",
+    // 2. 顶部快捷自定义黑白名单优先匹配
+    ...customDirectList.map((domain) => "DOMAIN-SUFFIX," + domain + ",DIRECT"),
+    ...customProxyList.map((domain) => "DOMAIN-SUFFIX," + domain + ",🌍 总出口"),
 
+    // 3. 广告拦截
     "RULE-SET,ADS,🎬 视频广告",
 
-    // Telegram 域名 + 纯 IP 段分流
+    // 4. 国内域名优先直连（放行国内正常 UDP 流量）
+    "GEOSITE,cn,DIRECT",
+    "RULE-SET,CN_DOMAIN,DIRECT",
+    "DOMAIN-SUFFIX,cn,DIRECT",
+
+    // 5. 阻断海外 QUIC (UDP 443)，强制视频与网页走稳定 TCP 通道实现秒开
+    "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
+
+    // 6. Telegram 域名 + 纯 IP 段分流
     "GEOSITE,telegram,✈️ Telegram",
     "DOMAIN-SUFFIX,t.me,✈️ Telegram",
     "DOMAIN-SUFFIX,tdesktop.com,✈️ Telegram",
@@ -248,7 +297,7 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,telesco.pe,✈️ Telegram",
     "RULE-SET,TELEGRAM_IP,✈️ Telegram,no-resolve",
 
-    // GitHub 独立分流
+    // 7. GitHub 独立分流
     "GEOSITE,github,🐙 GitHub",
     "DOMAIN-SUFFIX,github.com,🐙 GitHub",
     "DOMAIN-SUFFIX,githubusercontent.com,🐙 GitHub",
@@ -256,7 +305,7 @@ const main = (config, profileName) => {
     "DOMAIN-SUFFIX,githubassets.com,🐙 GitHub",
     "DOMAIN-SUFFIX,ghcr.io,🐙 GitHub",
 
-    // 海外 AI 统一归入“🤖 智能 AI”（含 Grok / x.ai）
+    // 8. 海外 AI 统一归入“🤖 智能 AI”
     "DOMAIN-SUFFIX,x.ai,🤖 智能 AI",
     "DOMAIN-SUFFIX,grok.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,grok" + ".x.com,🤖 智能 AI",
@@ -297,7 +346,7 @@ const main = (config, profileName) => {
 
     "RULE-SET,AI,🤖 智能 AI",
 
-    // 主流海外媒体统一走“🎥 流媒体”（已合并 X/Twitter 与 YouTube）
+    // 9. 主流海外媒体统一走“🎥 流媒体”（含 X/Twitter 与 YouTube）
     "GEOSITE,twitter,🎥 流媒体",
     "DOMAIN-SUFFIX,x.com,🎥 流媒体",
     "DOMAIN-SUFFIX,twitter.com,🎥 流媒体",
@@ -306,14 +355,9 @@ const main = (config, profileName) => {
     "GEOSITE,youtube,🎥 流媒体",
     "RULE-SET,STREAM,🎥 流媒体",
 
-    "DOMAIN-SUFFIX,google.com,🌍 总出口",
-
-    "GEOSITE,cn,DIRECT",
-    "RULE-SET,CN_DOMAIN,DIRECT",
-    "DOMAIN-SUFFIX,cn,DIRECT",
+    // 10. 国内 IP 兜底直连 & 未知流量走“🐟 漏网之鱼”（默认跟随“🌍 总出口”）
     "GEOIP,CN,DIRECT,no-resolve",
-
-    "MATCH,🌍 总出口"
+    "MATCH,🐟 漏网之鱼"
   ];
 
   return config;
