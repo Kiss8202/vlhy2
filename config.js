@@ -1,35 +1,62 @@
 const main = (config, profileName) => {
   // ================= 0. 快捷自定义区（随时在此增删域名，无需改动下方代码） =================
   const customDirectList = [
-    "deepseek.com",
-    // 大陆抖音核心与视频分发域名
-    "douyin.com",
-    "douyincdn.com",
-    "douyinpic.com",
-    "douyinstatic.com",
-    "douyinvod.com",
-    "iesdouyin.com",
-    "amemv.com",
-    // 红果免费短剧/漫剧（番茄系）核心与静态资源域名
-    "hongguoduanju.com",
-    "hongguomj.com",
-    "fqnovel.com",
-    "fqnovelstatic.com",
-    "changdunovel.com",
-    "novelfm.com",
-    // 字节跳动国内通用图片/API/静态组件域名
-    "snssdk.com",
-    "bytedance.com",
-    "byteimg.com",
-    "bytegecko.com",
-    "zijieapi.com"
-  ];
+  "deepseek.com",
+
+  // 大陆抖音核心与视频分发域名
+  "douyin.com",
+  "douyincdn.com",
+  "douyinpic.com",
+  "douyinstatic.com",
+  "douyinvod.com",
+  "iesdouyin.com",
+  "amemv.com",
+
+  // 红果免费短剧/漫剧（番茄系）核心与静态资源域名
+  "hongguoduanju.com",
+  "hongguomj.com",
+  "fqnovel.com",
+  "fqnovelstatic.com",
+  "changdunovel.com",
+  "novelfm.com",
+
+  // 字节跳动国内通用图片/API/静态组件域名
+  "snssdk.com",
+  "bytedance.com",
+  "byteimg.com",
+  "bytegecko.com",
+  "zijieapi.com",
+
+  // ── 以下为补充项 ──
+
+  // 火山引擎：抖音大量 API 与 CDN 实际走这里，缺失可能导致视频加载慢或接口超时
+  "volces.com",
+  "volcengine.com",
+  "volcsirius.com",
+
+  // 字节其他核心产品与通用基础设施
+  "bytedance.net",
+  "toutiao.com",
+  "pstatp.com",        // 头条/抖音系常用静态资源与 CDN
+  "ixigua.com",        // 西瓜视频
+  "dongchedi.com",     // 懂车帝
+
+  // 穿山甲广告联盟 / 抖音系常见追踪与广告 SDK 域名
+  "pangolin-sdk-toutiao-b.com",
+  "pglstatp-toutiao.com",
+
+  // 字节短链与电商相关（按需保留，若只刷视频不影响，可删）
+  "bdurl.net",
+  "byteurl.cn",
+  "ecombdapi.com",
+
+  // 飞书（若不需要办公场景可删）
+  "feishu.cn"
+];
 
   // 强制走代理的域名（已移除 google.com 防止截胡 Gemini；保留主流 IP 检测站防误判直连）
   const customProxyList = [
-    "ip.sb",
-    "ip111.cn",
-    "ipinfo.io"
+  // 这里添加域名  
   ];
 
   // ================= 1. 动态读取订阅节点、开启 UDP、协议美化 & 重构“🔗 链式落地”与“🚀 链式前置” =================
