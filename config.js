@@ -23,7 +23,7 @@ const main = (config, profileName) => {
     "qpic.cn", "qlogo.cn", "gtimg.com", "gtimg.cn",
     "servicewechat.com", "tenpay.com", "myqcloud.com", "tencent-cloud.net"
   ];
-    // ---- 走代理名单
+    // ---- 黑名单强制走代理
   const customProxyList = ["域名", "域名", "域名"];
 
   // ================= 1. 节点清洗 =================
@@ -83,16 +83,17 @@ const main = (config, profileName) => {
 
   const h = "https:/" + "/";
   const generalTestUrl = "http:/" + "/www.gstatic" + ".com/generate_204";
-  const aiTestUrl = h + "cp.cloudflare" + ".com/generate_204";
+  const aiTestUrl = h + "ios.chat.openai" + ".com/public-api/mobile/server_status/v1";
 
   const createSelectGroup = (name, proxies) => ({
     name, type:"select", proxies, "interrupt-exist-connections": false
   });
   // 测速间隔拉长到 900s，显著降低后台耗电
-  const createTestGroup = (name, type, proxies, hidden = false, customUrl = generalTestUrl) => ({
-    name, type, proxies, hidden, url: customUrl,
-    interval: 900, tolerance: 50, "interrupt-exist-connections": false
-  });
+  const createTestGroup = (name, type, proxies, hidden = false, customUrl = generalTestUrl, extra = {}) => ({
+  name, type, proxies, hidden, url: customUrl,
+  interval: 900, tolerance: 50, "interrupt-exist-connections": false,
+  ...extra
+});
 
   const activeRegionGroups = [], regionGroupObjects = [], allKnownKw = [];
   regions.forEach(({ group, speed, kw }) => {
@@ -111,9 +112,38 @@ const main = (config, profileName) => {
     regionGroupObjects.push(createTestGroup("⚡️ 🌐 其他 - 自动测速", "url-test", otherNodes, true));
   }
 
-  const aiExcludeKw = ["港","HK","Hong Kong","HongKong","中","CN","回国","Domestic"];
-  const aiNodes = allNormal.filter((n) => !matchKeywords(n, aiExcludeKw));
-  const finalAiNodes = aiNodes.length ? aiNodes : allNormal;
+  // AI 排除：港/中/回国/俄 等不受支持地区
+const aiExcludeKw = ["港","HK","Hong Kong","HongKong","中","CN","回国","Domestic","俄","RU","Russia"];
+
+// 家宽/住宅/原生 关键词（根据你节点命名自行增删）
+const homeBroadbandKw = [
+  "家宽","住宅","Residential","家庭",
+  "原生","原生IP","家宽IP",
+  "IEPL","IPLC","专线"
+];
+
+// 地区 AI 友好度排序（家宽永远最优先）
+const aiPriorityOrder = [
+  ["美","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"],
+  ["日","JP","Japan","Tokyo","Osaka","东京","大阪"],
+  ["新","SG","Singapore","狮城"],
+  ["台","TW","Taiwan","Taipei","新北","彰化"],
+  ["德","DE","Germany","Frankfurt","法兰克福"]
+];
+const getAiRank = (name) => {
+  if (matchKeywords(name, homeBroadbandKw)) return -1;  // 家宽永远第一
+  const idx = aiPriorityOrder.findIndex((kws) => matchKeywords(name, kws));
+  return idx === -1 ? 99 : idx;
+};
+
+const aiCandidateNodes = allNormal.filter((n) => !matchKeywords(n, aiExcludeKw));
+const sortedAiNodes = [...aiCandidateNodes].sort((a, b) => getAiRank(a) - getAiRank(b));
+
+// 家宽节点单独拆出来
+const homeAiNodes = sortedAiNodes.filter((n) => matchKeywords(n, homeBroadbandKw));
+
+const finalAiNodes = sortedAiNodes.length ? sortedAiNodes : allNormal;
+const finalHomeAiNodes = homeAiNodes.length ? homeAiNodes : finalAiNodes;
 
   // ================= 3. 全局：低开销优先 =================
   config["mode"] = "rule";
@@ -206,7 +236,16 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
   };
 
   // ================= 5. 策略组 =================
-  const aiSelectList = ["🤖 AI 自动","🤖 AI 故障转移","👋 手动切换","🔗 链式落地", ...activeRegionGroups, ...allNormal];
+  const aiSelectList = [
+  "🤖 AI 家宽自动",
+  "🤖 AI 家宽故障转移",
+  "🤖 AI 自动",
+  "🤖 AI 故障转移",
+  "👋 手动切换",
+  "🔗 链式落地",
+  ...activeRegionGroups,
+  ...allNormal
+];
   const appSelectList = ["♻️ 自动选择","👋 手动切换","🔗 链式落地", ...activeRegionGroups, ...allNormal, "DIRECT"];
 
   config["proxy-groups"] = [
@@ -222,9 +261,11 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
     createSelectGroup("🎥 流媒体", appSelectList),
     createSelectGroup("✈️ Telegram", appSelectList),
     createSelectGroup("🐙 GitHub", appSelectList),
-    createTestGroup("🤖 AI 自动", "url-test", finalAiNodes, true, aiTestUrl),
-    createTestGroup("🤖 AI 故障转移", "fallback", finalAiNodes, true, aiTestUrl),
-    createSelectGroup("🤖 智能 AI", aiSelectList),
+    createTestGroup("🤖 AI 家宽自动",   "url-test", finalHomeAiNodes, false, aiTestUrl, { "expected-status": "200-399", "max-failed-times": 3 }),
+createTestGroup("🤖 AI 家宽故障转移", "fallback", finalHomeAiNodes, true,  aiTestUrl, { "expected-status": "200-399" }),
+createTestGroup("🤖 AI 自动",       "url-test", finalAiNodes,     true,  aiTestUrl, { "expected-status": "200-399", "max-failed-times": 3 }),
+createTestGroup("🤖 AI 故障转移",   "fallback", finalAiNodes,     true,  aiTestUrl, { "expected-status": "200-399" }),
+createSelectGroup("🤖 智能 AI", aiSelectList),
     createSelectGroup("🐟 漏网之鱼", ["🌍 总出口","♻️ 自动选择","🔯 故障转移","👋 手动切换","🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
     ...regionGroupObjects
   ];
