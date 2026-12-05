@@ -1,62 +1,44 @@
 const main = (config, profileName) => {
   // ================= 0. 快捷自定义区（随时在此增删域名，无需改动下方代码） =================
   const customDirectList = [
-  "deepseek.com",
-
-  // 大陆抖音核心与视频分发域名
-  "douyin.com",
-  "douyincdn.com",
-  "douyinpic.com",
-  "douyinstatic.com",
-  "douyinvod.com",
-  "iesdouyin.com",
-  "amemv.com",
-
-  // 红果免费短剧/漫剧（番茄系）核心与静态资源域名
-  "hongguoduanju.com",
-  "hongguomj.com",
-  "fqnovel.com",
-  "fqnovelstatic.com",
-  "changdunovel.com",
-  "novelfm.com",
-
-  // 字节跳动国内通用图片/API/静态组件域名
-  "snssdk.com",
-  "bytedance.com",
-  "byteimg.com",
-  "bytegecko.com",
-  "zijieapi.com",
-
-  // ── 以下为补充项 ──
-
-  // 火山引擎：抖音大量 API 与 CDN 实际走这里，缺失可能导致视频加载慢或接口超时
-  "volces.com",
-  "volcengine.com",
-  "volcsirius.com",
-
-  // 字节其他核心产品与通用基础设施
-  "bytedance.net",
-  "toutiao.com",
-  "pstatp.com",        // 头条/抖音系常用静态资源与 CDN
-  "ixigua.com",        // 西瓜视频
-  "dongchedi.com",     // 懂车帝
-
-  // 穿山甲广告联盟 / 抖音系常见追踪与广告 SDK 域名
-  "pangolin-sdk-toutiao-b.com",
-  "pglstatp-toutiao.com",
-
-  // 字节短链与电商相关（按需保留，若只刷视频不影响，可删）
-  "bdurl.net",
-  "byteurl.cn",
-  "ecombdapi.com",
-
-  // 飞书（若不需要办公场景可删）
-  "feishu.cn"
-];
+    "deepseek.com",
+    // 字节跳动（抖音 & 红果短剧/漫剧）核心与动态 CDN 父域名
+    "bytedance.com",
+    "bytedance.net",
+    "byteimg.com",
+    "bytegecko.com",
+    "zjcdn.com",
+    "pstatp.com",
+    "volces.com",
+    "volcengine.com",
+    "snssdk.com",
+    "zijieapi.com",
+    "douyin.com",
+    "douyincdn.com",
+    "douyinvod.com",
+    "douyinpic.com",
+    "douyinstatic.com",
+    "iesdouyin.com",
+    "amemv.com",
+    "hongguoduanju.com",
+    "hongguomj.com",
+    "fqnovel.com",
+    "fqnovelstatic.com",
+    "changdunovel.com",
+    "novelfm.com",
+    // 腾讯与微信核心及图片/视频 CDN 父域名（用 qq.com 统一覆盖微信与腾讯常用服务，防三级域名截断）
+    "qq.com",
+    "wechat.com",
+    "qpic.cn",
+    "qlogo.cn",
+    "gtimg.com",
+    "servicewechat.com",
+    "tenpay.com"
+  ];
 
   // 强制走代理的域名（已移除 google.com 防止截胡 Gemini；保留主流 IP 检测站防误判直连）
   const customProxyList = [
-  // 这里添加域名  
+  // 需要代理域名
   ];
 
   // ================= 1. 动态读取订阅节点、开启 UDP、协议美化 & 重构“🔗 链式落地”与“🚀 链式前置” =================
@@ -194,13 +176,13 @@ const main = (config, profileName) => {
     "store-fake-ip": true
   };
 
-  // 新增：标准化 TUN 虚拟网卡配置，保障手机端（鸿蒙/安卓）导出通用性与 DNS 完整劫持
-if (!config.tun) config.tun = {};
-config.tun.stack = "mixed";
-config.tun["auto-route"] = true;
-config.tun["auto-detect-interface"] = true;
-config.tun["dns-hijack"] = ["any:53", "tcp://any:53"];
+  if (!config.tun) config.tun = {};
+  config.tun.stack = "mixed";
+  config.tun["auto-route"] = true;
+  config.tun["auto-detect-interface"] = true;
+  config.tun["dns-hijack"] = ["any:53", "tcp://any:53"];
 
+  // 地理库通过国内高速镜像代理官方 Release（首次加载需网络畅通）
   const geoxBase = h + "gh-proxy" + ".com/" + h + "github" + ".com/MetaCubeX/meta-rules-dat/releases/latest/download/";
   config["geox-url"] = {
     geoip: geoxBase + "geoip.dat",
@@ -209,18 +191,18 @@ config.tun["dns-hijack"] = ["any:53", "tcp://any:53"];
     asn: geoxBase + "GeoLite2-ASN.mmdb"
   };
 
-config["sniffer"] = {
-  enable: true,
-  "force-dns-mapping": true,
-  "parse-pure-ip": true,
-  "override-destination": false,
-  sniff: {
-    TLS: { ports: [443, 8443] },
-    HTTP: { ports: [80, "8080-8880"], "override-destination": true },
-    QUIC: { ports: [443] }
-  },
-  "skip-domain": ["Mijia Cloud", "+.push.apple.com"]
-};
+  config["sniffer"] = {
+    enable: true,
+    "force-dns-mapping": true,
+    "parse-pure-ip": true,
+    "override-destination": false,
+    sniff: {
+      TLS: { ports: [443, 8443] },
+      HTTP: { ports: [80, "8080-8880"], "override-destination": true },
+      QUIC: { ports: [443] }
+    },
+    "skip-domain": ["+.mijia" + ".iot.mi.com", "+.push.apple.com"]
+  };
 
   // ================= 4. DNS 双栈优化配置 =================
   const dnsGoogle = h + "8.8.8.8" + "/dns-query#DNS";
@@ -240,7 +222,9 @@ config["sniffer"] = {
       "*.local",
       "localhost",
       "*.arpa",
-      "*.cn"
+      "*.cn",
+      "geosite:cn",
+      ...customDirectList.map((domain) => "+." + domain)
     ],
     "use-hosts": true,
     "use-system-hosts": true,
@@ -296,7 +280,7 @@ config["sniffer"] = {
     ...regionGroupObjects
   ];
 
-  // ================= 6. 防截断规则集 =================
+  // ================= 6. 防截断规则集（精简为 4 个核心规则集，已移除冗余的 CN_DOMAIN） =================
   const geositeBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geosite/";
   const geoipBase = h + "gh-proxy" + ".com/" + h + "raw.githubusercontent" + ".com/MetaCubeX/meta-rules-dat/meta/geo/geoip/";
 
@@ -313,11 +297,10 @@ config["sniffer"] = {
     ADS: createMrsProvider(geositeBase, "category-ads-all", "domain"),
     AI: createMrsProvider(geositeBase, "category-ai-!cn", "domain"),
     STREAM: createMrsProvider(geositeBase, "category-media", "domain"),
-    CN_DOMAIN: createMrsProvider(geositeBase, "geolocation-cn", "domain"),
     TELEGRAM_IP: createMrsProvider(geoipBase, "telegram", "ipcidr")
   };
 
-  // ================= 7. 全量接管分流规则（已校准 AI 优先、X App 秒开与全端通用顺序） =================
+  // ================= 7. 全量接管分流规则 =================
   config["rules"] = [
     // 1. 本地局域网与保留地址直连
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
@@ -333,10 +316,9 @@ config["sniffer"] = {
     ...customDirectList.map((domain) => "DOMAIN-SUFFIX," + domain + ",DIRECT"),
     ...customProxyList.map((domain) => "DOMAIN-SUFFIX," + domain + ",🌍 总出口"),
 
-    // 3. 海外 AI 统一归入“🤖 智能 AI”（位于流媒体之前，防止 Gemini 被宽泛谷歌域名截胡）
+    // 3. 海外 AI 统一归入“🤖 智能 AI”
     "DOMAIN-SUFFIX,x.ai,🤖 智能 AI",
     "DOMAIN-SUFFIX,grok.com,🤖 智能 AI",
-    "DOMAIN-SUFFIX,grok" + ".x.com,🤖 智能 AI",
 
     "DOMAIN-SUFFIX,openai.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,chatgpt.com,🤖 智能 AI",
@@ -374,7 +356,7 @@ config["sniffer"] = {
 
     "RULE-SET,AI,🤖 智能 AI",
 
-    // 4. 主流海外媒体统一走“🎥 流媒体”（置于广告拦截之前，彻底解决 X App 启动卡顿与硬编码 IP 分裂）
+    // 4. 主流海外媒体统一走“🎥 流媒体”
     "GEOSITE,twitter,🎥 流媒体",
     "DOMAIN-SUFFIX,x.com,🎥 流媒体",
     "DOMAIN-SUFFIX,twitter.com,🎥 流媒体",
@@ -396,7 +378,7 @@ config["sniffer"] = {
     "DOMAIN-SUFFIX,gstatic.com,🎥 流媒体",
     "RULE-SET,STREAM,🎥 流媒体",
 
-    // 5. 广告拦截（放在 AI 与主流媒体之后，既拦截网页广告又不拖慢原生 App 启动）
+    // 5. 广告拦截
     "RULE-SET,ADS,🎬 视频广告",
 
     // 6. Telegram 域名 + 纯 IP 段分流
@@ -417,13 +399,12 @@ config["sniffer"] = {
     "DOMAIN-SUFFIX,githubassets.com,🐙 GitHub",
     "DOMAIN-SUFFIX,ghcr.io,🐙 GitHub",
 
-    // 8. 国内域名与国内 IP 兜底直连
+    // 8. 国内域名与国内 IP 全自动分流
     "GEOSITE,cn,DIRECT",
-    "RULE-SET,CN_DOMAIN,DIRECT",
     "DOMAIN-SUFFIX,cn,DIRECT",
-    "GEOIP,CN,DIRECT,no-resolve",
+    "GEOIP,CN,DIRECT",
 
-    // 9. 未知流量走“🐟 漏网之鱼”（默认跟随“🌍 总出口”）
+    // 9. 未知流量走“🐟 漏网之鱼”
     "MATCH,🐟 漏网之鱼"
   ];
 
