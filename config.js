@@ -79,24 +79,19 @@ const makeUnique = (n) => {
   const allRelay  = relayNodes.length ? relayNodes : allNormal;
 
   // ================= 2. 地区分组 =================
-  const matchKeywords = (name, kws) =>
-  kws.some((k) => {
-    const lower = k.toLowerCase();
-    if (lower === "us") return /\bus(?:a)?\b/i.test(name);   // 同时匹配 US 和 USA
-if (lower === "de") return /\bde(?:u)?\b/i.test(name);   // 同时匹配 DE 和 DEU
-    if (lower === "hk") return /\bhk\b/i.test(name);
-    if (lower === "tw") return /\btw\b/i.test(name);
-    if (lower === "jp") return /\bjp\b/i.test(name);
-    if (lower === "sg") return /\bsg\b/i.test(name);
-    return name.toLowerCase().includes(lower);
-  });
+  const matchKeywords = (name, kws) => kws.some((k) => {
+  const lower = k.toLowerCase();
+  const boundary = { us:"us(?:a)?", de:"de(?:u)?", hk:"hk", tw:"tw", jp:"jp", sg:"sg", ru:"ru" }[lower];
+  if (boundary) return new RegExp("(^|[^a-z])" + boundary + "($|[^a-z])", "i").test(name);
+  return name.toLowerCase().includes(lower);
+});
   const regions = [
     { group:"🇭🇰 香港节点", speed:"⚡️ 🇭🇰 香港 - 自动测速", kw:["港","HK","Hong Kong","HongKong"] },
     { group:"🇹🇼 台湾节点", speed:"⚡️ 🇹🇼 台湾 - 自动测速", kw:["台","TW","Taiwan","Taipei","新北","彰化"] },
     { group:"🇺🇸 美国节点", speed:"⚡️ 🇺🇸 美国 - 自动测速", kw:["美","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"] },
     { group:"🇩🇪 德国节点", speed:"⚡️ 🇩🇪 德国 - 自动测速", kw:["德","DE","Germany","Frankfurt","法兰克福"] },
     { group:"🇯🇵 日本节点", speed:"⚡️ 🇯🇵 日本 - 自动测速", kw:["日","JP","Japan","Tokyo","Osaka","东京","大阪"] },
-    { group:"🇸🇬 新加坡节点", speed:"⚡️ 🇸🇬 新加坡 - 自动测速", kw:["新","SG","Singapore","狮城"] }
+    { group:"🇸🇬 新加坡节点", speed:"⚡️ 🇸🇬 新加坡 - 自动测速", kw:["新加坡","SG","Singapore","狮城"] }
   ];
 
   const h = "https:/" + "/";
@@ -144,7 +139,7 @@ const homeBroadbandKw = [
 const aiPriorityOrder = [
   ["美","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"],
   ["日","JP","Japan","Tokyo","Osaka","东京","大阪"],
-  ["新","SG","Singapore","狮城"],
+  ["新加坡","SG","Singapore","狮城"],
   ["台","TW","Taiwan","Taipei","新北","彰化"],
   ["德","DE","Germany","Frankfurt","法兰克福"]
 ];
