@@ -1,30 +1,29 @@
 const main = (config, profileName) => {
-  // ================= 0. 快捷自定义区 =================
-  const customDirectList = [
-    "deepseek.com",
-    // ---- 字节跳动：核心 + 静态 + 点播/直播 CDN（补齐缺项）----
-    "bytedance.com", "bytedance.net", "bytedance.org",
-    "byteimg.com", "bytegecko.com", "bytegoofy.com",
-    "bytecdn.cn", "bytetos.com", "byteacctimg.com", "byteeffecttos.com",
-    "zjcdn.com", "pstatp.com", "snssdk.com", "zijieapi.com",
-    "volces.com", "volcengine.com", "volccdn.com", "volcvod.com",
-    "douyin.com", "douyincdn.com", "douyinvod.com", "douyinpic.com",
-    "douyinstatic.com", "bdstatic.com", "douyinhls.com",
-    "douyinec.com", "douyinact.com", "douyinmusic.com", "douyinliving.com",
-    "iesdouyin.com", "iesdouyin.net", "amemv.com",
-    "ixigua.com", "ixiguavideo.com",
-    "toutiao.com", "toutiaostatic.com", "toutiaoimg.com", "toutiaocdn.com",
-    "hongguoduanju.com", "hongguomj.com",
-    "fqnovel.com", "fqnovelstatic.com", "changdunovel.com", "novelfm.com",
-    // 穿山甲广告 SDK：红果/番茄解锁依赖，放行防无限重试卡死
-    "pangolin-sdk-toutiao.com", "pglstatp-toutiao.com", "pangolin.snssdk.com",
-    // ---- 腾讯 / 微信 ----
-    "qq.com", "wechat.com", "weixin.qq.com",
-    "qpic.cn", "qlogo.cn", "gtimg.com", "gtimg.cn",
-    "servicewechat.com", "tenpay.com", "myqcloud.com", "tencent-cloud.net"
-  ];
+  // ================= 0. 快捷自定义区白名单直连，黑名单中转 =================
+const customDirectList = [
+  // 国内常用服务兜底直连（规则集漏网时用）
+  "deepseek.com",
+  // 腾讯 / 微信
+  "qq.com", "qpic.cn", "qlogo.cn",
+  "gtimg.com", "servicewechat.com", "tenpay.com",
+  // 阿里 / 淘宝
+  "taobao.com", "tmall.com", "alicdn.com", "aliyun.com",
+  // 京东
+  "jd.com", "360buyimg.com", "jdstatic.com",
+  // B 站
+  "bilibili.com", "bilivideo.com", "bilivideo.cn", "b23.tv",
+  // 抖音 / 字节核心
+  "douyin.com", "douyincdn.com", "douyinvod.com",
+  "douyinpic.com", "douyinstatic.com", "iesdouyin.com",
+  // 知乎 / 网易 / 新浪
+  "zhihu.com", "zhimg.com",
+  "163.com", "netease.com",
+  "weibo.com", "weibo.cn", "sinaimg.cn",
+  // 百度
+  "baidu.com", "bdstatic.com"
+];
 
-  const customProxyList = [];
+const customProxyList = [];
 
   // ================= 1. 节点清洗 =================
   const rawProxies = Array.isArray(config.proxies) ? config.proxies : [];
@@ -163,11 +162,11 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
 
   config["tun"] = Object.assign({}, config.tun, {
     enable: true,
-    stack: "mixed",                        // ★ 关键：UDP 不再走 gvisor
+    stack: "mixed",                        // TCP 系统栈 + UDP gvisor，兼容性更好
     mtu: 1500,                              // ★ 补上 MTU
     "auto-route": true,
     "auto-detect-interface": true,
-    "strict-route": false,
+    "strict-route": true,
     "dns-hijack": ["any:53", "tcp://any:53"]
   });
 
@@ -190,7 +189,7 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
     "override-destination": false,
     sniff: {
       TLS: { ports: [443, 8443] },
-      HTTP: { ports: [80, "8080-8880"], "override-destination": true }
+      HTTP: { ports: [80, "8080-8880"], "override-destination": false }
     },
     "skip-domain": [
       "+.push.apple.com",
@@ -224,7 +223,7 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
     "proxy-server-nameserver": cnDns,
     "direct-nameserver": cnDns,
     "direct-nameserver-follow-policy": true,
-    nameserver: [dnsGoogle, dnsCloudflare, ...cnDns],
+    nameserver: [dnsGoogle, dnsCloudflare],
     "nameserver-policy": {
       "geosite:private": cnDns,
       "geosite:cn": cnDns,
@@ -298,7 +297,6 @@ createSelectGroup("🤖 智能 AI", aiSelectList),
     "DOMAIN-SUFFIX,local,DIRECT",
 
     ...customDirectList.map((d) => "DOMAIN-SUFFIX," + d + ",DIRECT"),
-    ...customProxyList.map((d) => "DOMAIN-SUFFIX," + d + ",🌍 总出口"),
 
     "DOMAIN-SUFFIX,x.ai,🤖 智能 AI",
     "DOMAIN-SUFFIX,grok.com,🤖 智能 AI",
@@ -337,7 +335,8 @@ createSelectGroup("🤖 智能 AI", aiSelectList),
     "DOMAIN-SUFFIX,cursor.sh,🤖 智能 AI",
     "DOMAIN-SUFFIX,codeium.com,🤖 智能 AI",
     "RULE-SET,AI,🤖 智能 AI",
-
+    ...customProxyList.map((d) => "DOMAIN-SUFFIX," + d + ",🌍 总出口"),
+    
     "GEOSITE,twitter,🎥 流媒体",
     "DOMAIN-SUFFIX,x.com,🎥 流媒体",
     "DOMAIN-SUFFIX,twitter.com,🎥 流媒体",
@@ -374,7 +373,7 @@ createSelectGroup("🤖 智能 AI", aiSelectList),
     "GEOSITE,cn,DIRECT",
     "DOMAIN-SUFFIX,cn,DIRECT",
     "RULE-SET,CN_IP,DIRECT,no-resolve",   // ★ 库失效兜底
-    "GEOIP,CN,DIRECT",
+    "GEOIP,CN,DIRECT,no-resolve",
     "MATCH,🐟 漏网之鱼"
   ];
 
