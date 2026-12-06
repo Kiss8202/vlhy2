@@ -45,8 +45,17 @@ const customProxyList = [];
     if (new RegExp("\\[" + tag + "\\]", "i").test(proxy.name)) return proxy.name;
     return "[" + tag + "] " + proxy.name;
   };
-
+  
   const relayNodes = [], normalNodes = [];
+  const usedNames = new Set();
+const makeUnique = (n) => {
+  if (!usedNames.has(n)) { usedNames.add(n); return n; }
+  let i = 2;
+  while (usedNames.has(n + " #" + i)) i++;
+  const final = n + " #" + i;
+  usedNames.add(final);
+  return final;
+};
   validProxies.forEach((p) => {
     p["ip-version"] = "ipv4-first";   // 兼容 IPv6-only 机场域名
     p["udp"] = true;
@@ -56,11 +65,11 @@ const customProxyList = [];
         if (cleanName.includes(pre)) cleanName = cleanName.split(pre).pop();
       });
       cleanName = cleanName.replace("手动节点 - ", "");
-      p.name = "🔗 链式落地 - " + tagProtocol({ ...p, name: cleanName.trim() });
+      p.name = makeUnique("🔗 链式落地 - " + tagProtocol({ ...p, name: cleanName.trim() }));
       p["dialer-proxy"] = "🚀 链式前置";
       relayNodes.push(p.name);
     } else {
-      p.name = tagProtocol(p);
+      p.name = makeUnique(tagProtocol(p));
       normalNodes.push(p.name);
     }
   });
@@ -70,7 +79,17 @@ const customProxyList = [];
   const allRelay  = relayNodes.length ? relayNodes : allNormal;
 
   // ================= 2. 地区分组 =================
-  const matchKeywords = (name, kws) => kws.some((k) => name.toLowerCase().includes(k.toLowerCase()));
+  const matchKeywords = (name, kws) =>
+  kws.some((k) => {
+    const lower = k.toLowerCase();
+    if (lower === "us") return /\bus(?:a)?\b/i.test(name);   // 同时匹配 US 和 USA
+if (lower === "de") return /\bde(?:u)?\b/i.test(name);   // 同时匹配 DE 和 DEU
+    if (lower === "hk") return /\bhk\b/i.test(name);
+    if (lower === "tw") return /\btw\b/i.test(name);
+    if (lower === "jp") return /\bjp\b/i.test(name);
+    if (lower === "sg") return /\bsg\b/i.test(name);
+    return name.toLowerCase().includes(lower);
+  });
   const regions = [
     { group:"🇭🇰 香港节点", speed:"⚡️ 🇭🇰 香港 - 自动测速", kw:["港","HK","Hong Kong","HongKong"] },
     { group:"🇹🇼 台湾节点", speed:"⚡️ 🇹🇼 台湾 - 自动测速", kw:["台","TW","Taiwan","Taipei","新北","彰化"] },
@@ -205,9 +224,8 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
 
   config["dns"] = {
   enable: true,
-  ipv6: true,                             // 与全局一致，开启 IPv6 解析
-  "prefer-ipv4": true,
-    "enhanced-mode": "fake-ip",
+  ipv6: true,
+  "enhanced-mode": "fake-ip",
     "fake-ip-range": "198.18.0.1/16",
     "fake-ip-filter-mode": "blacklist",
     "fake-ip-filter": [
@@ -329,7 +347,6 @@ createSelectGroup("🤖 智能 AI", aiSelectList),
     "DOMAIN-SUFFIX,auth0.openai.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,anthropicusercontent.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,notebooklm.google.com,🤖 智能 AI",
-    "DOMAIN-SUFFIX,clients6.google.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,api.githubcopilot.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,cursor.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,cursor.sh,🤖 智能 AI",
