@@ -23,8 +23,8 @@ const main = (config, profileName) => {
     "qpic.cn", "qlogo.cn", "gtimg.com", "gtimg.cn",
     "servicewechat.com", "tenpay.com", "myqcloud.com", "tencent-cloud.net"
   ];
-    // ---- 黑名单强制走代理
-  const customProxyList = ["域名", "域名", "域名"];
+
+  const customProxyList = [];
 
   // ================= 1. 节点清洗 =================
   const rawProxies = Array.isArray(config.proxies) ? config.proxies : [];
@@ -113,7 +113,7 @@ const main = (config, profileName) => {
   }
 
   // AI 排除：港/中/回国/俄 等不受支持地区
-const aiExcludeKw = ["港","HK","Hong Kong","HongKong","中","CN","回国","Domestic","俄","RU","Russia"];
+const aiExcludeKw = ["港","HK","Hong Kong","HongKong","China","回国","Domestic","俄","RU","Russia"];
 
 // 家宽/住宅/原生 关键词（根据你节点命名自行增删）
 const homeBroadbandKw = [
@@ -163,7 +163,7 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
 
   config["tun"] = Object.assign({}, config.tun, {
     enable: true,
-    stack: "system",                        // ★ 关键：UDP 不再走 gvisor
+    stack: "mixed",                        // ★ 关键：UDP 不再走 gvisor
     mtu: 1500,                              // ★ 补上 MTU
     "auto-route": true,
     "auto-detect-interface": true,
