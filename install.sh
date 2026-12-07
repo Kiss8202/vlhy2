@@ -459,8 +459,9 @@ svc_log_tail() {
     if [ "$INIT_SYSTEM" == "openrc" ]; then
         logread 2>/dev/null | grep -i sing-box | tail -n "$n" || tail -n "$n" /var/log/messages 2>/dev/null || true
     else
-        $SVC_JOURNALCTL -u sing-box -n "$n" --no-pager
+        $SVC_JOURNALCTL -u sing-box -n "$n" --no-pager 2>/dev/null || true
     fi
+    return 0
 }
 svc_log_follow() {
     local n="${1:-50}"
@@ -512,7 +513,7 @@ find_and_set_singbox_cmd() {
 check_singbox_version() {
     [ -n "$SINGBOX_CMD" ] || return 0
     local v major minor
-    v=$($SINGBOX_CMD version 2>/dev/null | awk '{print $3}' | head -1)
+    v=$($SINGBOX_CMD version 2>/dev/null | awk '{print $3}' | head -1) || v=""
     [ -n "$v" ] || return 0
     major="${v%%.*}"; minor="${v#*.}"; minor="${minor%%.*}"
     if [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]]; then
@@ -520,6 +521,7 @@ check_singbox_version() {
             warn "检测到 sing-box $v，低于 1.12。AnyTLS 与新版 DNS 格式需要 >= 1.12，建议用「更新内核」升级。"
         fi
     fi
+    return 0
 }
 
 # ============================================================================
@@ -968,8 +970,8 @@ gen_hy2_link() {
     local port="$1" ip="$2" h pass obfs sni fp link
     h=$(format_host_for_uri "$ip")
     pass="${NODE_HY2_PASSWORD[$port]}"; obfs="${NODE_HY2_OBFS[$port]:-}"; sni="${NODE_HY2_SNI[$port]:-}"
-    fp=$(node_cert_fp_hex "hy2-in-${port}")
-    link="hy2://$(url_encode "$pass")@${h}:${port}?sni=${sni}&alpn=h3"
+    fp=$(node_cert_fp_hex "hy2-in-${port}") || fp=""
+    link="hy2://$(url_encode "$pass")@${h}:${port}?sni=${sni}&alpn=h3&insecure=1"
     [ -n "$fp" ] && link="${link}&pinSHA256=${fp}"
     [ -n "$obfs" ] && link="${link}&obfs=salamander&obfs-password=$(url_encode "$obfs")"
     echo "${link}#Hy2-${port}-${ip}"
@@ -1024,9 +1026,16 @@ gen_vless_tls_cdn_link() {
 display_and_store_config_info() {
     local mode="${1:-all}" qr_ready=false want_qr="n"
     read -rp "是否生成二维码？(y/N): " want_qr || want_qr="n"
-    if [[ "$want_qr" =~ ^[Yy]$ ]]; then check_and_prepare_qrencode && qr_ready=true; fi
+    if [[ "$want_qr" =~ ^[Yy]$ ]]; then
+        if check_and_prepare_qrencode; then qr_ready=true; fi
+    fi
     local p ip link
-    _show_qr() { $qr_ready && command -v qrencode &>/dev/null && { echo "二维码:"; qrencode -t ANSIUTF8 "$1"; }; }
+    _show_qr() {
+        if $qr_ready && command -v qrencode &>/dev/null; then
+            echo "二维码:"; qrencode -t ANSIUTF8 "$1" || true
+        fi
+        return 0
+    }
     if [[ "$mode" == "all" || "$mode" == "hysteria2" ]]; then
         for p in "${!NODE_HY2_PASSWORD[@]}"; do
             echo -e "----------------------------------------------------"
@@ -1036,7 +1045,7 @@ display_and_store_config_info() {
             echo -e "混淆密码: ${GREEN}${NODE_HY2_OBFS[$p]:-未启用}${NC}"
             while IFS= read -r ip; do
                 [ -n "$ip" ] || continue
-                link=$(gen_hy2_link "$p" "$ip")
+                link=$(gen_hy2_link "$p" "$ip") || continue
                 echo -e "${CYAN}导入链接:${NC} ${GREEN}${link}${NC}"; _show_qr "$link"
             done < <(link_ip_list)
         done
@@ -1051,7 +1060,7 @@ display_and_store_config_info() {
             echo -e "ShortID: ${GREEN}${NODE_REALITY_SHORT_ID[$p]:-}${NC}"
             while IFS= read -r ip; do
                 [ -n "$ip" ] || continue
-                link=$(gen_vless_link "$p" "$ip")
+                link=$(gen_vless_link "$p" "$ip") || continue
                 echo -e "${CYAN}导入链接:${NC} ${GREEN}${link}${NC}"; _show_qr "$link"
             done < <(link_ip_list)
         done
@@ -1066,23 +1075,23 @@ display_and_store_config_info() {
             [ -n "${NODE_VLESS_TLS_PATH[$p]:-}" ] && echo -e "Path: ${GREEN}${NODE_VLESS_TLS_PATH[$p]}${NC}"
             [ -n "${NODE_VLESS_TLS_SVC[$p]:-}" ] && echo -e "ServiceName: ${GREEN}${NODE_VLESS_TLS_SVC[$p]}${NC}"
             if [ -n "$cdn" ]; then
-                link=$(gen_vless_tls_cdn_link "$p" "$cdn")
-                echo -e "${CYAN}CDN 链接(推荐):${NC} ${GREEN}${link}${NC}"; _show_qr "$link"
+                link=$(gen_vless_tls_cdn_link "$p" "$cdn") || link=""
+                [ -n "$link" ] && { echo -e "${CYAN}CDN 链接(推荐):${NC} ${GREEN}${link}${NC}"; _show_qr "$link"; }
                 if [[ " $cf_https_ports " != *" $p "* ]]; then
                     echo -e "${YELLOW}注意: 源站端口 ${p} 非 CF 标准端口，CDN 链接用 443，需在 CF 配 Origin Rule 回源到 ${p}${NC}"
                 fi
             fi
             while IFS= read -r ip; do
                 [ -n "$ip" ] || continue
-                link=$(gen_vless_tls_link "$p" "$ip" "$p" "$sni" "direct" "VLESS-TLS-${p}-Direct")
+                link=$(gen_vless_tls_link "$p" "$ip" "$p" "$sni" "direct" "VLESS-TLS-${p}-Direct") || continue
                 echo -e "${CYAN}直连链接(自签, allowInsecure=1):${NC} ${GREEN}${link}${NC}"; _show_qr "$link"
             done < <(link_ip_list)
-            # sing-box 原生客户端可用公钥指纹固定（base64 SPKI），比 allowInsecure 更安全
             local cp spki
-            cp=$(node_cert_path "vless-tls-in-${p}")
+            cp=$(node_cert_path "vless-tls-in-${p}") || cp=""
             if [ -n "$cp" ] && [ -f "$cp" ]; then
-                spki=$(cert_spki_b64 "$cp")
-                echo -e "${YELLOW}安全增强(可选): sing-box 客户端在出站 tls 里设 certificate_public_key_sha256=["${spki}"] 并去掉 insecure，即可固定证书公钥${NC}"
+                if spki=$(cert_spki_b64 "$cp" 2>/dev/null) && [ -n "$spki" ]; then
+                    echo -e "${YELLOW}安全增强(可选): sing-box 客户端在出站 tls 里设 certificate_public_key_sha256=[\"${spki}\"] 并去掉 insecure，即可固定证书公钥${NC}"
+                fi
             fi
         done
     fi
@@ -1093,7 +1102,7 @@ display_and_store_config_info() {
             echo -e "密码: ${GREEN}${NODE_ANYTLS_PASSWORD[$p]}${NC}  SNI: ${GREEN}${NODE_ANYTLS_SNI[$p]:-}${NC}"
             while IFS= read -r ip; do
                 [ -n "$ip" ] || continue
-                link=$(gen_anytls_link "$p" "$ip")
+                link=$(gen_anytls_link "$p" "$ip") || continue
                 echo -e "${CYAN}导入链接(insecure=1):${NC} ${GREEN}${link}${NC}"; _show_qr "$link"
             done < <(link_ip_list)
             if [ -f "$ANYTLS_CA_PEM" ]; then
@@ -1109,14 +1118,14 @@ display_and_store_config_info() {
             echo -e "用户名: ${GREEN}${NODE_SOCKS5_USER[$p]}${NC}  密码: ${GREEN}${NODE_SOCKS5_PASS[$p]:-}${NC}"
             while IFS= read -r ip; do
                 [ -n "$ip" ] || continue
-                link=$(gen_socks5_link "$p" "$ip")
+                link=$(gen_socks5_link "$p" "$ip") || continue
                 echo -e "${CYAN}链接:${NC} ${GREEN}${link}${NC}"
             done < <(link_ip_list)
             echo -e "${YELLOW}SOCKS5 明文协议，仅适合服务器间中转/落地，不建议公网直连${NC}"
         done
     fi
-    unset -f _show_qr
-    save_persistent_info
+    unset -f _show_qr 2>/dev/null || true
+    save_persistent_info || true
 }
 
 # ============================================================================
@@ -1459,6 +1468,194 @@ show_all_node_links() {
     done
     echo "================================================"
 }
+
+# ============================================================================
+# 证书详情与复制（所有协议）
+# ============================================================================
+_cert_display_one() {
+    local label="$1" cert="$2" key="$3"
+    echo -e "${GREEN}${BOLD}[${label}]${NC}"
+    echo "  证书: ${cert}"
+    if [ -z "$cert" ] || [ ! -f "$cert" ]; then
+        echo -e "  ${RED}❌ 文件不存在${NC}"; echo ""; return 0
+    fi
+    [ -n "$key" ] && echo "  私钥: ${key}（勿泄露）"
+    local subj issuer serial nb na cn sans
+    subj=$(openssl x509 -in "$cert" -noout -subject 2>/dev/null | sed 's/^subject=//') || subj=""
+    issuer=$(openssl x509 -in "$cert" -noout -issuer 2>/dev/null | sed 's/^issuer=//') || issuer=""
+    serial=$(openssl x509 -in "$cert" -noout -serial 2>/dev/null | sed 's/^serial=//') || serial=""
+    nb=$(openssl x509 -in "$cert" -noout -startdate 2>/dev/null | sed 's/^notBefore=//') || nb=""
+    na=$(openssl x509 -in "$cert" -noout -enddate 2>/dev/null | sed 's/^notAfter=//') || na=""
+    cn=$(echo "$subj" | sed -n 's/.*CN[[:space:]]*=[[:space:]]*\([^,]*\).*/\1/p') || cn=""
+    sans=$(openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null | sed -n '2p' | sed 's/^[[:space:]]*//') || sans=""
+    echo "  Subject: $subj"
+    echo "  CN:      $cn"
+    echo "  SAN:     ${sans:-无}"
+    echo "  Issuer:  $issuer"
+    echo "  Serial:  $serial"
+    echo "  有效起:  $nb"
+    echo "  有效止:  $na"
+    if openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1; then
+        local d_ok=0 d
+        for d in 30 90 180 365 730 1825 3650; do
+            if openssl x509 -in "$cert" -noout -checkend $((d*86400)) >/dev/null 2>&1; then
+                d_ok=$d
+            else
+                break
+            fi
+        done
+        echo -e "  状态:    ${GREEN}✅ 有效（剩余 ≥ ${d_ok} 天）${NC}"
+    else
+        echo -e "  状态:    ${RED}❌ 已过期${NC}"
+    fi
+    local der spki
+    der=$(cert_fp_hex "$cert" 2>/dev/null) || der=""
+    spki=$(cert_spki_b64 "$cert" 2>/dev/null) || spki=""
+    echo ""
+    echo -e "  ${YELLOW}【可复制到客户端配置】${NC}"
+    if [ -n "$der" ]; then
+        echo "  pinSHA256 (hex, hysteria2 官方客户端):"
+        echo -e "  ${CYAN}${der}${NC}"
+    fi
+    if [ -n "$spki" ]; then
+        echo "  certificate_public_key_sha256 (base64, sing-box 客户端):"
+        echo -e "  ${CYAN}${spki}${NC}"
+    fi
+    return 0
+}
+
+_cert_display_pem() {
+    local cert="$1"
+    [ -f "$cert" ] || return 0
+    echo ""
+    echo "  ━━━━━ 证书 PEM 全文（可复制到客户端 certificate / certificate_path）━━━━━"
+    cat "$cert"
+    echo "  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    return 0
+}
+
+_show_hy2_certs() {
+    if [ ${#NODE_HY2_PASSWORD[@]} -eq 0 ]; then warn "当前没有 Hysteria2 节点"; return 0; fi
+    local p cert key ask_pem="${_CERT_SHOW_PEM:-n}"
+    for p in "${!NODE_HY2_PASSWORD[@]}"; do
+        cert="${HY2_CERT_ROOT}/${p}/cert.pem"
+        key="${HY2_CERT_ROOT}/${p}/private.key"
+        echo ""
+        echo -e "${MAGENTA}${BOLD}══════ Hysteria2 端口 ${p} ══════${NC}"
+        _cert_display_one "Hy2-${p}" "$cert" "$key"
+        if [[ "$ask_pem" =~ ^[Yy]$ ]]; then _cert_display_pem "$cert"; fi
+    done
+    return 0
+}
+
+_show_vless_tls_certs() {
+    if [ ${#NODE_VLESS_TLS_UUID[@]} -eq 0 ]; then warn "当前没有 VLESS+TLS 节点"; return 0; fi
+    local p cert key ask_pem="${_CERT_SHOW_PEM:-n}"
+    for p in "${!NODE_VLESS_TLS_UUID[@]}"; do
+        cert="${VLESS_TLS_CERT_ROOT}/${p}/cert.pem"
+        key="${VLESS_TLS_CERT_ROOT}/${p}/private.key"
+        echo ""
+        echo -e "${MAGENTA}${BOLD}══════ VLESS+TLS 端口 ${p} ══════${NC}"
+        _cert_display_one "VLESS-TLS-${p}" "$cert" "$key"
+        if [[ "$ask_pem" =~ ^[Yy]$ ]]; then _cert_display_pem "$cert"; fi
+    done
+    return 0
+}
+
+_show_anytls_certs() {
+    if [ ${#NODE_ANYTLS_PASSWORD[@]} -eq 0 ]; then warn "当前没有 AnyTLS 节点"; return 0; fi
+    local p cert key ask_pem="${_CERT_SHOW_PEM:-n}"
+    echo ""
+    echo -e "${MAGENTA}${BOLD}══════ AnyTLS 根 CA（客户端信任锚）══════${NC}"
+    _cert_display_one "AnyTLS-RootCA" "$ANYTLS_CA_PEM" "$ANYTLS_CA_KEY"
+    if [[ "$ask_pem" =~ ^[Yy]$ ]]; then _cert_display_pem "$ANYTLS_CA_PEM"; fi
+    for p in "${!NODE_ANYTLS_PASSWORD[@]}"; do
+        cert="${ANYTLS_CERT_ROOT}/${p}/cert.pem"
+        key="${ANYTLS_CERT_ROOT}/${p}/private.key"
+        echo ""
+        echo -e "${MAGENTA}${BOLD}══════ AnyTLS 端口 ${p} ══════${NC}"
+        _cert_display_one "AnyTLS-${p}" "$cert" "$key"
+        if [[ "$ask_pem" =~ ^[Yy]$ ]]; then _cert_display_pem "$cert"; fi
+    done
+    return 0
+}
+
+_show_reality_info() {
+    if [ ${#NODE_REALITY_UUID[@]} -eq 0 ]; then warn "当前没有 Reality 节点"; return 0; fi
+    echo ""
+    echo -e "${YELLOW}Reality 不使用证书文件，用 X25519 公私钥对 + SNI + ShortID 握手，无需 insecure / pin。${NC}"
+    local p
+    for p in "${!NODE_REALITY_UUID[@]}"; do
+        echo ""
+        echo -e "${MAGENTA}${BOLD}══════ Reality 端口 ${p} ══════${NC}"
+        echo "  UUID:        ${NODE_REALITY_UUID[$p]}"
+        echo "  公钥 (pbk):  ${NODE_REALITY_PUBLIC_KEY[$p]:-}"
+        echo "  SNI:         ${NODE_REALITY_SNI[$p]:-}"
+        echo "  ShortID:     ${NODE_REALITY_SHORT_ID[$p]:-}"
+        echo "  Fingerprint: ${NODE_REALITY_FP[$p]:-chrome}"
+        echo "  Flow:        xtls-rprx-vision"
+        echo ""
+        echo -e "${YELLOW}  客户端填写要点：${NC}"
+        echo "    security=reality, publicKey=pbk, serverName=SNI, shortId=ShortID"
+        echo "    不需要 allowInsecure / insecure，也不需要任何证书文件"
+    done
+    return 0
+}
+
+_export_all_certs() {
+    local outdir="/root/certs-export"
+    mkdir -p "$outdir"; chmod 700 "$outdir" 2>/dev/null || true
+    local p n=0 src dest
+    for p in "${!NODE_HY2_PASSWORD[@]}"; do
+        src="${HY2_CERT_ROOT}/${p}/cert.pem"; dest="${outdir}/hy2-${p}-cert.pem"
+        if [ -f "$src" ] && cp -f "$src" "$dest" 2>/dev/null; then n=$((n+1)); fi
+    done
+    for p in "${!NODE_VLESS_TLS_UUID[@]}"; do
+        src="${VLESS_TLS_CERT_ROOT}/${p}/cert.pem"; dest="${outdir}/vless-tls-${p}-cert.pem"
+        if [ -f "$src" ] && cp -f "$src" "$dest" 2>/dev/null; then n=$((n+1)); fi
+    done
+    for p in "${!NODE_ANYTLS_PASSWORD[@]}"; do
+        src="${ANYTLS_CERT_ROOT}/${p}/cert.pem"; dest="${outdir}/anytls-${p}-cert.pem"
+        if [ -f "$src" ] && cp -f "$src" "$dest" 2>/dev/null; then n=$((n+1)); fi
+    done
+    if [ -f "$ANYTLS_CA_PEM" ]; then
+        if cp -f "$ANYTLS_CA_PEM" "${outdir}/anytls-ca.pem" 2>/dev/null; then n=$((n+1)); fi
+    fi
+    success "已导出 ${n} 个证书到 ${outdir}"
+    echo ""
+    echo "本地拉取命令（在你本机执行）："
+    echo "  scp -r root@<VPS_IP>:${outdir} ./certs-export/"
+    return 0
+}
+
+cert_info_menu() {
+    while true; do
+        clear
+        echo "================================================"
+        echo -e "${CYAN}${BOLD} 证书详情与复制${NC}"
+        echo "================================================"
+        echo " 1. Hysteria2 证书（全部端口）"
+        echo " 2. VLESS+TLS 证书（全部端口）"
+        echo " 3. AnyTLS 证书 + 根 CA（全部端口）"
+        echo " 4. Reality 公钥信息（无证书）"
+        echo " 5. 全部一起显示"
+        echo " 6. 导出全部证书 PEM 到 /root/certs-export/"
+        echo " 0. 返回"
+        echo "================================================"
+        local c; read -rp "请选择 [0-6]: " c || return
+        case "$c" in
+            1) _CERT_SHOW_PEM="n"; read -rp "是否显示 PEM 全文? (y/N): " _CERT_SHOW_PEM || _CERT_SHOW_PEM="n"; _show_hy2_certs; pause ;;
+            2) _CERT_SHOW_PEM="n"; read -rp "是否显示 PEM 全文? (y/N): " _CERT_SHOW_PEM || _CERT_SHOW_PEM="n"; _show_vless_tls_certs; pause ;;
+            3) _CERT_SHOW_PEM="n"; read -rp "是否显示 PEM 全文? (y/N): " _CERT_SHOW_PEM || _CERT_SHOW_PEM="n"; _show_anytls_certs; pause ;;
+            4) _show_reality_info; pause ;;
+            5) _CERT_SHOW_PEM="n"; read -rp "是否显示 PEM 全文? (y/N): " _CERT_SHOW_PEM || _CERT_SHOW_PEM="n"
+               _show_hy2_certs; _show_vless_tls_certs; _show_anytls_certs; _show_reality_info; pause ;;
+            6) _export_all_certs; pause ;;
+            0) return ;;
+            *) warn "无效选项"; sleep 1 ;;
+        esac
+    done
+}
 node_info_menu() {
     while true; do
         clear
@@ -1469,14 +1666,16 @@ node_info_menu() {
         echo " 2. 查看详细配置（含二维码）"
         echo " 3. 查看当前配置文件"
         echo " 4. 导出 AnyTLS 客户端 Pinning 配置"
+            echo " 5. 证书详情与复制（全部协议）"
         echo " 0. 返回"
         echo "================================================"
-        local c; read -rp "请选择 [0-4]: " c || return
+        local c; read -rp "请选择 [0-5]: " c || return
         case "$c" in
             1) show_all_node_links; pause ;;
             2) display_and_store_config_info "all"; pause ;;
-            3) manage_singbox "view_config"; pause ;;
-            4) _export_anytls_menu; pause ;;
+            3) manage_singbox "view_config" || true; pause ;;
+            4) _export_anytls_menu || true; pause ;;
+            5) cert_info_menu ;;
             0) return ;;
             *) warn "无效选项"; sleep 1 ;;
         esac
@@ -1488,7 +1687,7 @@ _export_anytls_menu() {
     for p in "${!NODE_ANYTLS_PASSWORD[@]}"; do echo " [$i] 端口 $p"; ports+=("$p"); i=$((i+1)); done
     local sel; read -rp "选择要导出的节点序号: " sel || return
     if [[ "$sel" =~ ^[0-9]+$ ]] && (( sel >= 1 && sel <= ${#ports[@]} )); then
-        export_anytls_client_config "${ports[$((sel-1))]}"
+        export_anytls_client_config "${ports[$((sel-1))]}" || true
     else error "无效序号"; fi
 }
 
@@ -1657,9 +1856,14 @@ parse_relay_vless() {
 parse_relay_vmess() {
     local link="$1" desc="$2" b64 json_in
     b64="${link#vmess://}"
-    json_in=$(printf '%s' "$b64" | base64 -d 2>/dev/null) || json_in=""
-    [ -z "$json_in" ] && { error "VMess 解码失败"; return 1; }
-    command -v jq &>/dev/null || { error "需要 jq"; return 1; }
+    b64="${b64//-/+}"; b64="${b64//_//}"
+    local pad=$(( (4 - ${#b64} % 4) % 4 ))
+    (( pad > 0 )) && b64="$b64$(printf '%*s' "$pad" '' | tr ' ' '=')"
+    if ! json_in=$(printf '%s' "$b64" | base64 -d 2>/dev/null); then
+        json_in=$(printf '%s' "$b64" | openssl base64 -d -A 2>/dev/null) || json_in=""
+    fi
+    if [ -z "$json_in" ]; then error "VMess 解码失败"; return 0; fi
+    command -v jq &>/dev/null || { error "需要 jq"; return 0; }
     local server port uuid aid security net path host tls_mode sni
     server=$(echo "$json_in" | jq -r '.add // .address // empty')
     port=$(echo "$json_in" | jq -r '.port // empty')
@@ -1671,8 +1875,8 @@ parse_relay_vmess() {
     host=$(echo "$json_in" | jq -r '.host // ""')
     tls_mode=$(echo "$json_in" | jq -r '.tls // ""')
     sni=$(echo "$json_in" | jq -r '.sni // ""')
-    [ -z "$server" ] && { error "VMess 缺少 server"; return 1; }
-    [[ "$port" =~ ^[0-9]+$ ]] || { error "VMess 端口无效: $port"; return 1; }
+    [ -z "$server" ] && { error "VMess 缺少 server"; return 0; }
+    [[ "$port" =~ ^[0-9]+$ ]] || { error "VMess 端口无效: $port"; return 0; }
     [[ "$aid" =~ ^[0-9]+$ ]] || aid=0
     local tag; tag=$(relay_gen_tag "vmess")
     local transport=""
@@ -1862,17 +2066,17 @@ _relay_delete_ui() {
     local dt="${tags[$((di-1))]}" yn
     read -rp "确认删除 ${RELAY_DESC[$dt]}? (y/N): " yn || return
     [[ "$yn" =~ ^[Yy]$ ]] || { info "已取消"; return; }
-    unset "RELAY_JSON[$dt]"; unset "RELAY_DESC[$dt]"
+    unset "RELAY_JSON[$dt]" "RELAY_DESC[$dt]"
     local p
-    for p in "${!NODE_HY2_RELAY[@]}"; do [ "${NODE_HY2_RELAY[$p]}" == "$dt" ] && unset "NODE_HY2_RELAY[$p]"; done
-    for p in "${!NODE_REALITY_RELAY[@]}"; do [ "${NODE_REALITY_RELAY[$p]}" == "$dt" ] && unset "NODE_REALITY_RELAY[$p]"; done
-    for p in "${!NODE_VLESS_TLS_RELAY[@]}"; do [ "${NODE_VLESS_TLS_RELAY[$p]}" == "$dt" ] && unset "NODE_VLESS_TLS_RELAY[$p]"; done
-    for p in "${!NODE_SOCKS5_RELAY[@]}"; do [ "${NODE_SOCKS5_RELAY[$p]}" == "$dt" ] && unset "NODE_SOCKS5_RELAY[$p]"; done
-    for p in "${!NODE_ANYTLS_RELAY[@]}"; do [ "${NODE_ANYTLS_RELAY[$p]}" == "$dt" ] && unset "NODE_ANYTLS_RELAY[$p]"; done
+    for p in "${!NODE_HY2_RELAY[@]}";       do if [ "${NODE_HY2_RELAY[$p]}" == "$dt" ]; then unset "NODE_HY2_RELAY[$p]"; fi; done
+    for p in "${!NODE_REALITY_RELAY[@]}";   do if [ "${NODE_REALITY_RELAY[$p]}" == "$dt" ]; then unset "NODE_REALITY_RELAY[$p]"; fi; done
+    for p in "${!NODE_VLESS_TLS_RELAY[@]}"; do if [ "${NODE_VLESS_TLS_RELAY[$p]}" == "$dt" ]; then unset "NODE_VLESS_TLS_RELAY[$p]"; fi; done
+    for p in "${!NODE_SOCKS5_RELAY[@]}";    do if [ "${NODE_SOCKS5_RELAY[$p]}" == "$dt" ]; then unset "NODE_SOCKS5_RELAY[$p]"; fi; done
+    for p in "${!NODE_ANYTLS_RELAY[@]}";    do if [ "${NODE_ANYTLS_RELAY[$p]}" == "$dt" ]; then unset "NODE_ANYTLS_RELAY[$p]"; fi; done
     local -a _nd=(); local _r _inb _m _v _rt2
     for _r in "${DOMAIN_ROUTES[@]}"; do
         IFS='|' read -r _inb _m _v _rt2 <<< "$_r"
-        [ "$_rt2" != "$dt" ] && _nd+=("$_r")
+        if [ "$_rt2" != "$dt" ]; then _nd+=("$_r"); fi
     done
     DOMAIN_ROUTES=("${_nd[@]}")
     success "已删除中转 $dt"
@@ -2221,13 +2425,71 @@ export_anytls_client_config() {
     local port="$1"
     local password="${NODE_ANYTLS_PASSWORD[$port]:-}" sni="${NODE_ANYTLS_SNI[$port]:-}"
     local ca_path="/root/anytls-ca.pem" cfg_path="/root/anytls-client.json"
+    local srv_cert="${ANYTLS_CERT_ROOT}/${port}/cert.pem"
+    local srv_key="${ANYTLS_CERT_ROOT}/${port}/private.key"
+
     [ -z "$password" ] && { error "端口 ${port} 没有 AnyTLS 节点"; return 1; }
-    [ -f "$ANYTLS_CA_PEM" ] || { warn "未找到根 CA 文件，无法导出 Pinning 配置"; return 1; }
+    [ -f "$ANYTLS_CA_PEM" ] || { warn "未找到根 CA: $ANYTLS_CA_PEM"; return 1; }
+    [ -f "$srv_cert" ] || { warn "未找到服务器证书: $srv_cert"; return 1; }
     local server_ip="${LAST_SERVER_IP4:-$LAST_SERVER_IP6}"
     [ -z "$server_ip" ] && { error "未检测到服务器 IP"; return 1; }
+
+    _dump_cert_summary() {
+        local label="$1" f="$2"
+        if [ ! -f "$f" ]; then
+            echo -e "  ${label}: ${RED}文件不存在 (${f})${NC}"
+            return 0
+        fi
+        local subj issuer serial nb na cn sans spki der check_days approx d
+        subj=$(openssl x509 -in "$f" -noout -subject 2>/dev/null | sed 's/^subject=//') || subj=""
+        issuer=$(openssl x509 -in "$f" -noout -issuer 2>/dev/null | sed 's/^issuer=//') || issuer=""
+        serial=$(openssl x509 -in "$f" -noout -serial 2>/dev/null | sed 's/^serial=//') || serial=""
+        nb=$(openssl x509 -in "$f" -noout -startdate 2>/dev/null | sed 's/^notBefore=//') || nb=""
+        na=$(openssl x509 -in "$f" -noout -enddate 2>/dev/null | sed 's/^notAfter=//') || na=""
+        cn=$(echo "$subj" | sed -n 's/.*CN[[:space:]]*=[[:space:]]*\([^,]*\).*/\1/p') || cn=""
+        sans=$(openssl x509 -in "$f" -noout -ext subjectAltName 2>/dev/null | sed -n '2p' | sed 's/^[[:space:]]*//') || sans=""
+        spki=$(cert_spki_b64 "$f" 2>/dev/null) || spki=""
+        der=$(cert_fp_hex "$f" 2>/dev/null) || der=""
+        check_days="0"
+        for d in 30 90 180 365 730 1825 3650; do
+            if openssl x509 -in "$f" -noout -checkend $((d*86400)) >/dev/null 2>&1; then
+                check_days="$d"
+            else
+                break
+            fi
+        done
+        if openssl x509 -in "$f" -noout -checkend 0 >/dev/null 2>&1; then
+            approx="✅ 有效（剩余 ≥ ${check_days} 天）"
+        else
+            approx="❌ 已过期"
+        fi
+        echo -e "  ${CYAN}${BOLD}[${label}]${NC}"
+        echo -e "    文件:    ${GREEN}${f}${NC}"
+        echo -e "    Subject: ${GREEN}${subj}${NC}"
+        echo -e "    CN:      ${GREEN}${cn}${NC}"
+        echo -e "    SAN:     ${GREEN}${sans:-无}${NC}"
+        echo -e "    Issuer:  ${GREEN}${issuer}${NC}"
+        echo -e "    Serial:  ${GREEN}${serial}${NC}"
+        echo -e "    有效起:  ${GREEN}${nb}${NC}"
+        echo -e "    有效止:  ${GREEN}${na}${NC}"
+        echo -e "    状态:    ${GREEN}${approx}${NC}"
+        [ -n "$spki" ] && echo -e "    SPKI SHA256 (base64): ${GREEN}${spki}${NC}"
+        [ -n "$der" ]  && echo -e "    DER  SHA256 (hex):    ${GREEN}${der}${NC}"
+        return 0
+    }
+
+    echo ""
+    echo -e "${GREEN}${BOLD}══════ AnyTLS 端口 ${port} 证书详情 ══════${NC}"
+    _dump_cert_summary "服务器证书" "$srv_cert"
+    echo ""
+    _dump_cert_summary "根 CA" "$ANYTLS_CA_PEM"
+    unset -f _dump_cert_summary 2>/dev/null || true
+    echo ""
+    echo -e "${YELLOW}私钥文件: ${srv_key}（绝不可泄露）${NC}"
+    echo ""
+
     cp -f "$ANYTLS_CA_PEM" "$ca_path"; chmod 644 "$ca_path"
     info "根 CA 已导出: $ca_path"
-    # sing-box 客户端配置：用 certificate_path 指向本地 CA 实现信任固定（sni 必填）
     if ! jq -n --arg server "$server_ip" --argjson port "$port" --arg password "$password" --arg sni "$sni" '
         {outbounds:[{type:"anytls",tag:"anytls-pinning",server:$server,server_port:$port,password:$password,
             tls:{enabled:true,server_name:$sni,certificate_path:"/path/to/anytls-ca.pem"}}]}' > "$cfg_path"; then
@@ -2240,12 +2502,12 @@ export_anytls_client_config() {
     echo " scp root@${server_ip}:/root/anytls-ca.pem ./anytls-ca.pem"
     echo " scp root@${server_ip}:/root/anytls-client.json ./anytls-client.json"
     echo ""
-    echo "【sing-box 客户端】打开 anytls-client.json，把 certificate_path 改成本地 anytls-ca.pem 绝对路径，导入即可（已配好信任固定，无需 insecure）"
-    echo "【v2rayN / 小火箭】编辑节点 → 指定证书/导入根证书 → 选本地 anytls-ca.pem → 关闭「允许不安全」→ 确认 sni=${sni}"
+    echo "【sing-box 客户端】打开 anytls-client.json，把 certificate_path 改成本地 anytls-ca.pem 绝对路径，导入即可（无需 insecure）"
+    echo "【v2rayN / 小火箭】编辑节点 → 指定证书/导入根证书 → 选本地 anytls-ca.pem → 关闭「允许不安全」→ sni=${sni}"
     echo ""
-    echo -e "${YELLOW}重要: sni 必须填写（=${sni}），不要留空；客户端核心保持更新。${NC}"
-    echo "提示: 根 CA 有效期 10 年，服务器证书 3650 天；到期用「系统维护 → 续期 AnyTLS 证书」，客户端无需重新配置。"
-    echo " 根 CA 私钥在 ${ANYTLS_CA_KEY}，请勿泄露。"
+    echo -e "${YELLOW}重要: sni 必须填写（=${sni}），不要留空。${NC}"
+    echo "提示: 根 CA 10 年、服务器证书 3650 天；到期用「系统维护 → 续期 AnyTLS 证书」，客户端无需重配。"
+    return 0
 }
 
 # ============================================================================
@@ -2255,55 +2517,65 @@ manage_singbox() {
     local action="$1"
     if [ -z "$SINGBOX_CMD" ]; then
         find_and_set_singbox_cmd
-        [ -n "$SINGBOX_CMD" ] || { error "无法找到 Sing-box 命令，操作中止。"; return 1; }
+        if [ -z "$SINGBOX_CMD" ]; then
+            error "无法找到 Sing-box 命令，操作中止。"
+            return 0
+        fi
     fi
     case "$action" in
         start)
             svc_start || true
-            svc_is_active && success "Sing-box 服务已启动。" || { error "启动失败。"; svc_log_tail 20; } ;;
+            if svc_is_active; then success "Sing-box 服务已启动。"
+            else error "启动失败。"; svc_log_tail 20 || true; fi ;;
         stop)
             svc_stop || true
-            svc_is_active && error "停止失败。" || success "Sing-box 服务已停止。" ;;
+            if svc_is_active; then error "停止失败。"
+            else success "Sing-box 服务已停止。"; fi ;;
         restart)
             if [ -f "$SINGBOX_CONFIG_FILE" ]; then
                 info "重启前检查配置..."
-                if ! $SINGBOX_CMD check -c "$SINGBOX_CONFIG_FILE"; then error "配置检查失败，无法重启，请先修复。"; return 1; fi
+                if ! $SINGBOX_CMD check -c "$SINGBOX_CONFIG_FILE"; then
+                    error "配置检查失败，无法重启，请先修复。"; return 0
+                fi
             fi
             svc_restart || true; sleep 1
-            svc_is_active && success "Sing-box 服务已重启。" || { error "重启失败。"; svc_log_tail 20; } ;;
+            if svc_is_active; then success "Sing-box 服务已重启。"
+            else error "重启失败。"; svc_log_tail 20 || true; fi ;;
         status) svc_status || true ;;
-        log) svc_log_follow 50 ;;
+        log) svc_log_follow 50 || true ;;
         view_config)
             if [ -f "$SINGBOX_CONFIG_FILE" ]; then info "当前配置文件:"; cat "$SINGBOX_CONFIG_FILE"
             else error "配置文件不存在: $SINGBOX_CONFIG_FILE"; fi ;;
         edit_config)
-            [ -f "$SINGBOX_CONFIG_FILE" ] || { error "配置文件不存在"; return; }
+            if [ ! -f "$SINGBOX_CONFIG_FILE" ]; then error "配置文件不存在"; return 0; fi
             local bak="${SINGBOX_CONFIG_FILE}.edit.bak.$(date +%s)"
             cp -f "$SINGBOX_CONFIG_FILE" "$bak"
             if command -v nano &>/dev/null; then nano "$SINGBOX_CONFIG_FILE"
             elif command -v vim &>/dev/null; then vim "$SINGBOX_CONFIG_FILE"
-            else error "nano/vim 未安装，请手动编辑: $SINGBOX_CONFIG_FILE"; rm -f "$bak"; return; fi
-            if cmp -s "$SINGBOX_CONFIG_FILE" "$bak"; then info "配置未修改。"; rm -f "$bak"; return; fi
+            else error "nano/vim 未安装，请手动编辑: $SINGBOX_CONFIG_FILE"; rm -f "$bak"; return 0; fi
+            if cmp -s "$SINGBOX_CONFIG_FILE" "$bak"; then info "配置未修改。"; rm -f "$bak"; return 0; fi
             info "校验修改..."
             if ! $SINGBOX_CMD check -c "$SINGBOX_CONFIG_FILE"; then
-                error "配置语法错误，修改已保留。回滚命令: cp ${bak} ${SINGBOX_CONFIG_FILE}"; return
+                error "配置语法错误，修改已保留。回滚命令: cp ${bak} ${SINGBOX_CONFIG_FILE}"; return 0
             fi
             success "配置语法正确。"
             local rc; read -rp "是否立即重启并重载节点信息? (y/N): " rc || rc="n"
-            if [[ ! "$rc" =~ ^[Yy]$ ]]; then info "已保留修改，未重启。备份: ${bak}"; return; fi
+            if [[ ! "$rc" =~ ^[Yy]$ ]]; then info "已保留修改，未重启。备份: ${bak}"; return 0; fi
             svc_restart || true; sleep 2
             if svc_is_active; then
-                success "已重启，新配置生效。"; reload_nodes_from_config; rm -f "$bak"
+                success "已重启，新配置生效。"; reload_nodes_from_config || true; rm -f "$bak"
             else
-                error "启动失败！新配置可能有语义错误。"; svc_log_tail 20
+                error "启动失败！新配置可能有语义错误。"; svc_log_tail 20 || true
                 local rb; read -rp "是否回滚到修改前配置? (Y/n): " rb || rb="y"
                 if [[ ! "$rb" =~ ^[Nn]$ ]]; then
                     cp -f "$bak" "$SINGBOX_CONFIG_FILE"; svc_restart || true; sleep 1
-                    svc_is_active && { success "已回滚并恢复。"; rm -f "$bak"; } || error "回滚后仍失败，请查看实时日志。"
+                    if svc_is_active; then success "已回滚并恢复。"; rm -f "$bak"
+                    else error "回滚后仍失败，请查看实时日志。"; fi
                 fi
             fi ;;
         *) error "无效的管理操作: $action" ;;
     esac
+    return 0
 }
 service_menu() {
     while true; do
@@ -2316,11 +2588,11 @@ service_menu() {
         echo "================================================"
         local c; read -rp "请选择 [0-5]: " c || return
         case "$c" in
-            1) manage_singbox start; pause ;;
-            2) manage_singbox stop; pause ;;
-            3) manage_singbox restart; pause ;;
-            4) manage_singbox status; pause ;;
-            5) manage_singbox log ;;
+            1) manage_singbox start || true; pause ;;
+            2) manage_singbox stop || true; pause ;;
+            3) manage_singbox restart || true; pause ;;
+            4) manage_singbox status || true; pause ;;
+            5) manage_singbox log || true ;;
             0) return ;;
             *) warn "无效选项"; sleep 1 ;;
         esac
@@ -2360,7 +2632,7 @@ maintenance_menu() {
         echo "================================================"
         local c; read -rp "请选择 [0-3]: " c || return
         case "$c" in
-            1) if install_singbox_core "force"; then manage_singbox restart; fi; pause ;;
+            1) if install_singbox_core "force"; then manage_singbox restart || true; fi; pause ;;
             2) cleanup_backups_and_logs; pause ;;
             3) renew_anytls_certs; pause ;;
             0) return ;;
@@ -2419,12 +2691,12 @@ show_menu() {
     local choice; read -rp "请输入选项 [0-9]: " choice || exit 0
     case "$choice" in
         1) install_node_menu ;;
-        2) node_info_menu ;;
+        2) node_info_menu || true ;;
         3) delete_node || warn "删除未完成。"; echo ""; pause ;;
         4) relay_menu ;;
         5) network_menu ;;
         6) service_menu ;;
-        7) manage_singbox "edit_config"; echo ""; pause ;;
+        7) manage_singbox "edit_config" || true; echo ""; pause ;;
         8) maintenance_menu ;;
         9) uninstall_menu ;;
         0) exit 0 ;;
