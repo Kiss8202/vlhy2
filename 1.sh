@@ -2,26 +2,30 @@ sudo bash <<'FIXEOF'
 #!/bin/bash
 set -u
 
-# ============================================================
-# Sing-box 管理脚本 一键修复补丁
-# 修复: 菜单2退出 / 菜单7退出 / Hy2 不通 / 日志崩溃 / 删中转崩溃
-#       / VMess URL-safe base64 / 菜单兜底
-# ============================================================
+if [ "$(id -u)" -ne 0 ]; then echo "❌ 需要 root 运行"; exit 1; fi
+if ! command -v awk &>/dev/null; then echo "❌ 需要 awk"; exit 1; fi
 
-if [ "$(id -u)" -ne 0 ]; then echo "❌ 请用 root 运行"; exit 1; fi
-if ! command -v python3 &>/dev/null; then echo "❌ 需要 python3"; exit 1; fi
-
-SCRIPT="${1:-}"
-if [ -z "$SCRIPT" ] && [ -x /usr/local/bin/sb ]; then
+# ---------- 定位主脚本 ----------
+SCRIPT=""
+if [ -x /usr/local/bin/sb ]; then
     SCRIPT=$(sed -n "s/.*bash '\(.*\)'.*/\1/p" /usr/local/bin/sb 2>/dev/null | head -1)
+    [ -f "$SCRIPT" ] || SCRIPT=""
 fi
-if [ -z "$SCRIPT" ] || [ ! -f "$SCRIPT" ]; then
-    for p in /usr/local/bin/install.sh /root/install.sh /usr/local/bin/sing-box.sh; do
+if [ -z "$SCRIPT" ]; then
+    for p in /usr/local/bin/install.sh /root/install.sh \
+             /usr/local/bin/singbox.sh /usr/local/bin/sing-box-manage.sh; do
         [ -f "$p" ] && SCRIPT="$p" && break
     done
 fi
+if [ -z "$SCRIPT" ]; then
+    for p in ./install.sh ./sing-box*.sh ./singbox*.sh; do
+        [ -f "$p" ] && SCRIPT="$p" && break
+    done 2>/dev/null
+fi
 if [ -z "$SCRIPT" ] || [ ! -f "$SCRIPT" ]; then
-    echo "❌ 未找到主脚本。请指定路径：sudo bash $0 /path/to/script.sh"; exit 1
+    echo "❌ 未自动找到主脚本"
+    read -rp "请输入主脚本绝对路径: " SCRIPT || exit 1
+    [ -f "$SCRIPT" ] || { echo "❌ 文件不存在"; exit 1; }
 fi
 echo "✅ 主脚本: $SCRIPT"
 
@@ -29,35 +33,68 @@ BK="${SCRIPT}.fixbak.$(date +%Y%m%d-%H%M%S)"
 cp -p "$SCRIPT" "$BK"
 echo "📦 备份: $BK"
 
-python3 - "$SCRIPT" <<'PYEOF'
-import sys, re, os
-path = sys.argv[1]
-src = open(path, 'r', encoding='utf-8').read()
-changes, skipped = [], []
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
 
-def replace_func(src, name, new_body):
-    pat = re.compile(r'^' + re.escape(name) + r'\(\)\s*\{', re.MULTILINE)
-    m = pat.search(src)
-    if not m:
-        skipped.append(name + ' (not found)'); return src, False
-    start = m.start(); i = m.end()
-    while True:
-        j = src.find('\n}', i)
-        if j == -1:
-            skipped.append(name + ' (no end)'); return src, False
-        k = j + 2
-        if k >= len(src) or src[k] == '\n':
-            end = k if k >= len(src) else k + 1
-            return src[:start] + new_body.rstrip('\n') + '\n' + src[end:], True
-        i = j + 1
+CHANGES=""
+SKIPPED=""
 
-def replace_text(src, old, new, label):
-    if old not in src:
-        skipped.append(label + ' (not found)'); return src, False
-    return src.replace(old, new, 1), True
+# ---------- 函数整体替换（支持内嵌函数深度匹配）----------
+replace_func() {
+    local file="$1" name="$2" newfunc_file="$3"
+    local tmp="${file}.rf.$$"
+    local depth=0 infunc=0 found=0
+    : > "$tmp"
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ $infunc -eq 0 ]; then
+            if [[ "$line" =~ ^${name}\(\)[[:space:]]*\{ ]]; then
+                cat "$newfunc_file" >> "$tmp"
+                infunc=1; depth=1; found=1
+                continue
+            fi
+            printf '%s\n' "$line" >> "$tmp"
+        else
+            if [[ "$line" =~ ^[a-zA-Z_][a-zA-Z0-9_]*\(\)[[:space:]]*\{ ]]; then
+                depth=$((depth+1)); continue
+            fi
+            if [[ "$line" =~ ^\}[[:space:]]*$ ]]; then
+                depth=$((depth-1))
+                if [ $depth -eq 0 ]; then infunc=0; fi
+                continue
+            fi
+            continue
+        fi
+    done < "$file"
+    if [ $found -eq 1 ]; then mv "$tmp" "$file"; return 0
+    else rm -f "$tmp"; return 1; fi
+}
 
-# 1) svc_log_tail —— systemd 无日志不再崩
-src, ok = replace_func(src, 'svc_log_tail', r'''svc_log_tail() {
+# ---------- 单行精确替换 ----------
+str_replace() {
+    local file="$1" old="$2" new="$3"
+    local tmp="${file}.sr.$$"
+    awk -v OLD="$old" -v NEW="$new" '
+        {
+            if (found == 0) {
+                idx = index($0, OLD)
+                if (idx > 0) {
+                    $0 = substr($0,1,idx-1) NEW substr($0,idx+length(OLD))
+                    found = 1
+                }
+            }
+            print
+        }
+        END { exit (found == 1 ? 0 : 1) }
+    ' "$file" > "$tmp"
+    if [ $? -eq 0 ]; then mv "$tmp" "$file"; return 0
+    else rm -f "$tmp"; return 1; fi
+}
+
+# ============================================================
+# 1) svc_log_tail
+# ============================================================
+cat > "$WORK/f1" <<'FN_EOF'
+svc_log_tail() {
     local n="${1:-20}"
     if [ "$INIT_SYSTEM" == "openrc" ]; then
         logread 2>/dev/null | grep -i sing-box | tail -n "$n" || tail -n "$n" /var/log/messages 2>/dev/null || true
@@ -65,11 +102,15 @@ src, ok = replace_func(src, 'svc_log_tail', r'''svc_log_tail() {
         $SVC_JOURNALCTL -u sing-box -n "$n" --no-pager 2>/dev/null || true
     fi
     return 0
-}''')
-if ok: changes.append('svc_log_tail')
+}
+FN_EOF
+if replace_func "$SCRIPT" svc_log_tail "$WORK/f1"; then CHANGES="$CHANGES svc_log_tail"; else SKIPPED="$SKIPPED svc_log_tail"; fi
 
-# 2) check_singbox_version —— version 命令失败兜底
-src, ok = replace_func(src, 'check_singbox_version', r'''check_singbox_version() {
+# ============================================================
+# 2) check_singbox_version
+# ============================================================
+cat > "$WORK/f2" <<'FN_EOF'
+check_singbox_version() {
     [ -n "$SINGBOX_CMD" ] || return 0
     local v major minor
     v=$($SINGBOX_CMD version 2>/dev/null | awk '{print $3}' | head -1) || v=""
@@ -81,11 +122,15 @@ src, ok = replace_func(src, 'check_singbox_version', r'''check_singbox_version()
         fi
     fi
     return 0
-}''')
-if ok: changes.append('check_singbox_version')
+}
+FN_EOF
+if replace_func "$SCRIPT" check_singbox_version "$WORK/f2"; then CHANGES="$CHANGES check_singbox_version"; else SKIPPED="$SKIPPED check_singbox_version"; fi
 
-# 3) gen_hy2_link —— 加 insecure=1（Hy2 兼容 NekoBox 等 sing-box 客户端）
-src, ok = replace_func(src, 'gen_hy2_link', r'''gen_hy2_link() {
+# ============================================================
+# 3) gen_hy2_link (加 insecure=1)
+# ============================================================
+cat > "$WORK/f3" <<'FN_EOF'
+gen_hy2_link() {
     local port="$1" ip="$2" h pass obfs sni fp link
     h=$(format_host_for_uri "$ip")
     pass="${NODE_HY2_PASSWORD[$port]}"; obfs="${NODE_HY2_OBFS[$port]:-}"; sni="${NODE_HY2_SNI[$port]:-}"
@@ -94,11 +139,15 @@ src, ok = replace_func(src, 'gen_hy2_link', r'''gen_hy2_link() {
     [ -n "$fp" ] && link="${link}&pinSHA256=${fp}"
     [ -n "$obfs" ] && link="${link}&obfs=salamander&obfs-password=$(url_encode "$obfs")"
     echo "${link}#Hy2-${port}-${ip}"
-}''')
-if ok: changes.append('gen_hy2_link (加 insecure=1)')
+}
+FN_EOF
+if replace_func "$SCRIPT" gen_hy2_link "$WORK/f3"; then CHANGES="$CHANGES gen_hy2_link"; else SKIPPED="$SKIPPED gen_hy2_link"; fi
 
-# 4) display_and_store_config_info —— _show_qr 修（菜单2 退出）+ spki 赋值兜底
-src, ok = replace_func(src, 'display_and_store_config_info', r'''display_and_store_config_info() {
+# ============================================================
+# 4) display_and_store_config_info (_show_qr 修)
+# ============================================================
+cat > "$WORK/f4" <<'FN_EOF'
+display_and_store_config_info() {
     local mode="${1:-all}" qr_ready=false want_qr="n"
     read -rp "是否生成二维码？(y/N): " want_qr || want_qr="n"
     if [[ "$want_qr" =~ ^[Yy]$ ]]; then
@@ -165,7 +214,7 @@ src, ok = replace_func(src, 'display_and_store_config_info', r'''display_and_sto
             cp=$(node_cert_path "vless-tls-in-${p}") || cp=""
             if [ -n "$cp" ] && [ -f "$cp" ]; then
                 if spki=$(cert_spki_b64 "$cp" 2>/dev/null) && [ -n "$spki" ]; then
-                    echo -e "${YELLOW}安全增强(可选): sing-box 客户端在出站 tls 里设 certificate_public_key_sha256=["${spki}"] 并去掉 insecure，即可固定证书公钥${NC}"
+                    echo -e "${YELLOW}安全增强(可选): sing-box 客户端在出站 tls 里设 certificate_public_key_sha256=[\"${spki}\"] 并去掉 insecure，即可固定证书公钥${NC}"
                 fi
             fi
         done
@@ -201,11 +250,15 @@ src, ok = replace_func(src, 'display_and_store_config_info', r'''display_and_sto
     fi
     unset -f _show_qr 2>/dev/null || true
     save_persistent_info || true
-}''')
-if ok: changes.append('display_and_store_config_info (_show_qr 修复)')
+}
+FN_EOF
+if replace_func "$SCRIPT" display_and_store_config_info "$WORK/f4"; then CHANGES="$CHANGES display_and_store_config_info"; else SKIPPED="$SKIPPED display_and_store_config_info"; fi
 
-# 5) manage_singbox —— 内部 return 1 → 0
-src, ok = replace_func(src, 'manage_singbox', r'''manage_singbox() {
+# ============================================================
+# 5) manage_singbox (return 1 → 0)
+# ============================================================
+cat > "$WORK/f5" <<'FN_EOF'
+manage_singbox() {
     local action="$1"
     if [ -z "$SINGBOX_CMD" ]; then
         find_and_set_singbox_cmd
@@ -268,11 +321,15 @@ src, ok = replace_func(src, 'manage_singbox', r'''manage_singbox() {
         *) error "无效的管理操作: $action" ;;
     esac
     return 0
-}''')
-if ok: changes.append('manage_singbox (return 1 → 0)')
+}
+FN_EOF
+if replace_func "$SCRIPT" manage_singbox "$WORK/f5"; then CHANGES="$CHANGES manage_singbox"; else SKIPPED="$SKIPPED manage_singbox"; fi
 
-# 6) _relay_delete_ui —— for 循环体改 if（避免删中转崩溃）
-src, ok = replace_func(src, '_relay_delete_ui', r'''_relay_delete_ui() {
+# ============================================================
+# 6) _relay_delete_ui
+# ============================================================
+cat > "$WORK/f6" <<'FN_EOF'
+_relay_delete_ui() {
     if [ ${#RELAY_JSON[@]} -eq 0 ]; then warn "没有中转"; pause; return; fi
     local -a tags=(); local j=1 t
     echo ""
@@ -300,11 +357,15 @@ src, ok = replace_func(src, '_relay_delete_ui', r'''_relay_delete_ui() {
         rebuild_route_and_outbounds && success "配置已同步" || error "已保存但重建路由失败"
     else error "保存 relays.conf 失败"; fi
     pause
-}''')
-if ok: changes.append('_relay_delete_ui')
+}
+FN_EOF
+if replace_func "$SCRIPT" _relay_delete_ui "$WORK/f6"; then CHANGES="$CHANGES _relay_delete_ui"; else SKIPPED="$SKIPPED _relay_delete_ui"; fi
 
-# 7) parse_relay_vmess —— URL-safe base64 + return 1 → 0
-src, ok = replace_func(src, 'parse_relay_vmess', r'''parse_relay_vmess() {
+# ============================================================
+# 7) parse_relay_vmess (URL-safe base64)
+# ============================================================
+cat > "$WORK/f7" <<'FN_EOF'
+parse_relay_vmess() {
     local link="$1" desc="$2" b64 json_in
     b64="${link#vmess://}"
     b64="${b64//-/+}"; b64="${b64//_//}"
@@ -345,60 +406,80 @@ src, ok = replace_func(src, 'parse_relay_vmess', r'''parse_relay_vmess() {
     local json="{\"type\":\"vmess\",\"tag\":\"$tag\",\"server\":\"$(relay_json_escape "$server")\",\"server_port\":$port,\"uuid\":\"$(relay_json_escape "$uuid")\",\"alter_id\":$aid,\"security\":\"$(relay_json_escape "$security")\"$transport$tls_c}"
     RELAY_JSON["$tag"]="$json"; RELAY_DESC["$tag"]="${desc:-VMess ${server}:${port}}"
     success "已添加 VMess: ${RELAY_DESC[$tag]}"
-}''')
-if ok: changes.append('parse_relay_vmess')
+}
+FN_EOF
+if replace_func "$SCRIPT" parse_relay_vmess "$WORK/f7"; then CHANGES="$CHANGES parse_relay_vmess"; else SKIPPED="$SKIPPED parse_relay_vmess"; fi
 
-# 8) _relay_build_rules_json —— 条件判断更清晰（原逻辑等价，纯可读性）
-src, ok = replace_text(src,
-    '[ -z "$_inb" ] || [ -z "$_m" ] || [ -z "$_v" ] || [ -z "$_rt" ] && continue',
-    'if [ -z "$_inb" ] || [ -z "$_m" ] || [ -z "$_v" ] || [ -z "$_rt" ]; then continue; fi',
-    '_relay_build_rules_json cond1')
-if ok: changes.append('_relay_build_rules_json-1')
+# ============================================================
+# 8) 菜单调用兜底（单行替换）
+# ============================================================
+menu_replace() {
+    local old="$1" new="$2" label="$3"
+    if str_replace "$SCRIPT" "$old" "$new"; then
+        CHANGES="$CHANGES [$label]"
+    else
+        SKIPPED="$SKIPPED [$label]"
+    fi
+}
 
-src, ok = replace_text(src,
-    '[ -z "$_rt" ] || [ "$_rt" == "direct" ] && continue',
-    'if [ -z "$_rt" ] || [ "$_rt" == "direct" ]; then continue; fi',
-    '_relay_build_rules_json cond2')
-if ok: changes.append('_relay_build_rules_json-2')
+menu_replace '2) node_info_menu ;;' \
+             '2) node_info_menu || true ;;' \
+             'menu2-node'
 
-# 9) 菜单调用兜底
-menu_fixes = [
-    ('2) node_info_menu ;;', '2) node_info_menu || true ;;', 'show_menu 2)'),
-    ('7) manage_singbox "edit_config"; echo ""; pause ;;',
-     '7) manage_singbox "edit_config" || true; echo ""; pause ;;', 'show_menu 7)'),
-    ('3) manage_singbox "view_config"; pause ;;',
-     '3) manage_singbox "view_config" || true; pause ;;', 'node_info_menu 3)'),
-    ('1) manage_singbox start; pause ;;', '1) manage_singbox start || true; pause ;;', 'service_menu 1)'),
-    ('2) manage_singbox stop; pause ;;', '2) manage_singbox stop || true; pause ;;', 'service_menu 2)'),
-    ('3) manage_singbox restart; pause ;;', '3) manage_singbox restart || true; pause ;;', 'service_menu 3)'),
-    ('4) manage_singbox status; pause ;;', '4) manage_singbox status || true; pause ;;', 'service_menu 4)'),
-    ('5) manage_singbox log ;;', '5) manage_singbox log || true ;;', 'service_menu 5)'),
-    ('1) if install_singbox_core "force"; then manage_singbox restart; fi; pause ;;',
-     '1) if install_singbox_core "force"; then manage_singbox restart || true; fi; pause ;;', 'maintenance_menu 1)'),
-    ('export_anytls_client_config "${ports[$((sel-1))]}"',
-     'export_anytls_client_config "${ports[$((sel-1))]}" || true', '_export_anytls_menu 调用'),
-]
-for old, new, label in menu_fixes:
-    src, ok = replace_text(src, old, new, label)
-    if ok: changes.append(label)
+menu_replace '7) manage_singbox "edit_config"; echo ""; pause ;;' \
+             '7) manage_singbox "edit_config" || true; echo ""; pause ;;' \
+             'menu7-edit'
 
-# 写回（原子写）
-tmp = path + '.tmp.fix'
-with open(tmp, 'w', encoding='utf-8') as f:
-    f.write(src)
-os.replace(tmp, path)
+menu_replace '3) manage_singbox "view_config"; pause ;;' \
+             '3) manage_singbox "view_config" || true; pause ;;' \
+             'view_config'
 
-print("\n=== 修复结果 ===")
-if changes:
-    print(f"✅ 已完成 {len(changes)} 项修复：")
-    for c in changes: print("   - " + c)
-else:
-    print("⚠ 未做任何修改（可能已修复过）")
-if skipped:
-    print(f"\n⚠ 跳过 {len(skipped)} 项（未找到匹配）：")
-    for s in skipped: print("   - " + s)
-PYEOF
+menu_replace '1) manage_singbox start; pause ;;' \
+             '1) manage_singbox start || true; pause ;;' \
+             'svc-start'
 
+menu_replace '2) manage_singbox stop; pause ;;' \
+             '2) manage_singbox stop || true; pause ;;' \
+             'svc-stop'
+
+menu_replace '3) manage_singbox restart; pause ;;' \
+             '3) manage_singbox restart || true; pause ;;' \
+             'svc-restart'
+
+menu_replace '4) manage_singbox status; pause ;;' \
+             '4) manage_singbox status || true; pause ;;' \
+             'svc-status'
+
+menu_replace '5) manage_singbox log ;;' \
+             '5) manage_singbox log || true ;;' \
+             'svc-log'
+
+menu_replace '1) if install_singbox_core "force"; then manage_singbox restart; fi; pause ;;' \
+             '1) if install_singbox_core "force"; then manage_singbox restart || true; fi; pause ;;' \
+             'maint-update'
+
+menu_replace 'export_anytls_client_config "${ports[$((sel-1))]}"' \
+             'export_anytls_client_config "${ports[$((sel-1))]}" || true' \
+             'anytls-export'
+
+# ============================================================
+# 结果
+# ============================================================
+echo ""
+echo "=== 修复结果 ==="
+if [ -n "$CHANGES" ]; then
+    echo "✅ 已完成:"
+    for x in $CHANGES; do echo "   - $x"; done
+else
+    echo "⚠ 未做任何修改"
+fi
+if [ -n "$SKIPPED" ]; then
+    echo ""
+    echo "⚠ 跳过（原脚本未匹配）:"
+    for x in $SKIPPED; do echo "   - $x"; done
+fi
+
+# ---------- 语法校验 ----------
 if bash -n "$SCRIPT" 2>/dev/null; then
     echo ""
     echo "════════════════════════════════════════════"
@@ -406,23 +487,23 @@ if bash -n "$SCRIPT" 2>/dev/null; then
     echo "════════════════════════════════════════════"
     echo ""
     echo "修复后行为："
-    echo "  1. 菜单2→2 看完节点回车 → 回到菜单，不再退出"
-    echo "  2. 菜单7/6 无 sing-box → 报错后回到菜单，不再退出"
-    echo "  3. Hy2 链接自动带 insecure=1 → NekoBox/sing-box 客户端可连"
-    echo "  4. 服务无日志 / 删中转 / 调菜单不再偶发退出"
+    echo "  • 菜单2→2 看完节点回车 → 回菜单，不退出"
+    echo "  • 菜单7/6 无 sing-box → 报错后回菜单，不退出"
+    echo "  • Hy2 链接自动带 insecure=1 → NekoBox/sing-box 客户端可连"
+    echo "  • 服务无日志 / 删中转 / 调菜单不再偶发退出"
     echo ""
     echo "📦 备份: $BK"
-    echo "🔙 如需回滚: cp $BK $SCRIPT"
+    echo "🔙 回滚: cp $BK $SCRIPT"
     echo ""
-    echo "💡 生效方式：直接 sudo sb 重新进菜单即可，无需重启服务"
-    echo "💡 Hy2 已在用的客户端：删除旧节点，重新导入新链接（已含 insecure=1）"
+    echo "💡 生效方式：直接 sudo sb 重新进菜单即可"
+    echo "💡 Hy2 已在用的客户端：请重新导入 hy2 链接（新链接已含 insecure=1）"
 else
     echo ""
     echo "❌ 语法校验失败，正在自动回滚..."
     cp -f "$BK" "$SCRIPT"
-    echo "✅ 已恢复原文件 $SCRIPT"
+    echo "✅ 已恢复原文件"
     echo ""
-    echo "请把以下错误信息反馈给作者："
+    echo "错误信息："
     bash -n "$SCRIPT" 2>&1 | head -10
     exit 1
 fi
