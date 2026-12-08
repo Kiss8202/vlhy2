@@ -1,105 +1,62 @@
 sudo bash <<'FIXEOF'
 #!/bin/bash
 set -u
-
-if [ "$(id -u)" -ne 0 ]; then echo "❌ 需要 root"; exit 1; fi
+[ "$(id -u)" -eq 0 ] || { echo "❌ 需要 root"; exit 1; }
 command -v awk &>/dev/null || { echo "❌ 需要 awk"; exit 1; }
 
-# ---------- 定位主脚本 ----------
 SCRIPT=""
 if [ -x /usr/local/bin/sb ]; then
     SCRIPT=$(sed -n "s/.*bash '\(.*\)'.*/\1/p" /usr/local/bin/sb 2>/dev/null | head -1)
     [ -f "$SCRIPT" ] || SCRIPT=""
 fi
-if [ -z "$SCRIPT" ]; then
-    for p in /usr/local/lib/sing-box-manager/sing-box-manager.sh \
-             /usr/local/bin/install.sh /root/install.sh; do
-        [ -f "$p" ] && SCRIPT="$p" && break
-    done
-fi
-if [ -z "$SCRIPT" ] || [ ! -f "$SCRIPT" ]; then
-    echo "❌ 未自动找到主脚本"
-    read -rp "请输入绝对路径: " SCRIPT || exit 1
-fi
+[ -z "$SCRIPT" ] && for p in /usr/local/lib/sing-box-manager/sing-box-manager.sh /usr/local/bin/install.sh /root/install.sh; do
+    [ -f "$p" ] && SCRIPT="$p" && break
+done
+if [ -z "$SCRIPT" ] || [ ! -f "$SCRIPT" ]; then read -rp "主脚本绝对路径: " SCRIPT || exit 1; fi
 [ -f "$SCRIPT" ] || { echo "❌ 文件不存在: $SCRIPT"; exit 1; }
 echo "✅ 主脚本: $SCRIPT"
 
-BK="${SCRIPT}.fix.$(date +%Y%m%d-%H%M%S)"
-cp -p "$SCRIPT" "$BK"
+BK="${SCRIPT}.fix.$(date +%Y%m%d-%H%M%S)"; cp -p "$SCRIPT" "$BK"
 echo "📦 备份: $BK"
 
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 CHANGES=""; SKIPPED=""
 
 replace_func() {
-    local file="$1" name="$2" newfunc_file="$3"
-    local tmp="${file}.rf.$$"
-    local depth=0 infunc=0 found=0
+    local file="$1" name="$2" src="$3" tmp="${file}.rf.$$" d=0 in=0 f=0
     : > "$tmp"
     while IFS= read -r line || [ -n "$line" ]; do
-        if [ $infunc -eq 0 ]; then
+        if [ $in -eq 0 ]; then
             if [[ "$line" =~ ^${name}\(\)[[:space:]]*\{ ]]; then
-                cat "$newfunc_file" >> "$tmp"
-                infunc=1; depth=1; found=1
-                continue
+                cat "$src" >> "$tmp"; in=1; d=1; f=1; continue
             fi
             printf '%s\n' "$line" >> "$tmp"
         else
-            if [[ "$line" =~ ^[a-zA-Z_][a-zA-Z0-9_]*\(\)[[:space:]]*\{ ]]; then
-                depth=$((depth+1)); continue
-            fi
-            if [[ "$line" =~ ^\}[[:space:]]*$ ]]; then
-                depth=$((depth-1))
-                if [ $depth -eq 0 ]; then infunc=0; fi
-                continue
-            fi
-            continue
+            if [[ "$line" =~ ^[a-zA-Z_][a-zA-Z0-9_]*\(\)[[:space:]]*\{ ]]; then d=$((d+1)); continue; fi
+            if [[ "$line" =~ ^\}[[:space:]]*$ ]]; then d=$((d-1)); [ $d -eq 0 ] && in=0; continue; fi
         fi
     done < "$file"
-    if [ $found -eq 1 ]; then mv "$tmp" "$file"; return 0
-    else rm -f "$tmp"; return 1; fi
+    if [ $f -eq 1 ]; then mv "$tmp" "$file"; return 0; else rm -f "$tmp"; return 1; fi
 }
 
 str_replace() {
-    local file="$1" old="$2" new="$3"
-    local tmp="${file}.sr.$$"
+    local file="$1" old="$2" new="$3" tmp="${file}.sr.$$"
     awk -v OLD="$old" -v NEW="$new" '
-        {
-            if (found == 0) {
-                idx = index($0, OLD)
-                if (idx > 0) {
-                    $0 = substr($0,1,idx-1) NEW substr($0,idx+length(OLD))
-                    found = 1
-                }
-            }
-            print
-        }
-        END { exit (found == 1 ? 0 : 1) }
-    ' "$file" > "$tmp"
-    if [ $? -eq 0 ]; then mv "$tmp" "$file"; return 0
-    else rm -f "$tmp"; return 1; fi
+        { if (found==0) { i=index($0,OLD); if(i>0){$0=substr($0,1,i-1) NEW substr($0,i+length(OLD)); found=1} } print }
+        END{exit(found==1?0:1)}' "$file" > "$tmp"
+    if [ $? -eq 0 ]; then mv "$tmp" "$file"; return 0; else rm -f "$tmp"; return 1; fi
 }
 
-insert_after_line() {
-    local file="$1" pattern="$2" insert_file="$3"
-    local tmp="${file}.ia.$$"
-    awk -v PAT="$pattern" -v INS="$insert_file" '
-        {
-            print
-            if (found == 0 && index($0, PAT) > 0) {
-                while ((getline line < INS) > 0) print line
-                close(INS)
-                found = 1
-            }
-        }
-        END { exit (found == 1 ? 0 : 1) }
-    ' "$file" > "$tmp"
-    if [ $? -eq 0 ]; then mv "$tmp" "$file"; return 0
-    else rm -f "$tmp"; return 1; fi
+insert_after() {
+    local file="$1" pat="$2" ins="$3" tmp="${file}.ia.$$"
+    awk -v P="$pat" -v I="$ins" '
+        { print; if(found==0 && index($0,P)>0){while((getline l<I)>0)print l; close(I); found=1} }
+        END{exit(found==1?0:1)}' "$file" > "$tmp"
+    if [ $? -eq 0 ]; then mv "$tmp" "$file"; return 0; else rm -f "$tmp"; return 1; fi
 }
 
-# ===== 修复1: cfg_load_inbounds — 只改脚本自己创建的 inbound =====
-cat > "$WORK/f1" <<'FN_EOF'
+# ===== 1. cfg_load_inbounds — 只改脚本自己创建的 =====
+cat > "$WORK/f1" <<'FN'
 cfg_load_inbounds() {
     CFG_INBOUNDS="[]"
     if [ -f "$SINGBOX_CONFIG_FILE" ]; then
@@ -111,34 +68,30 @@ cfg_load_inbounds() {
     fi
     local listen; listen=$(get_listen_address)
     CFG_INBOUNDS=$(jq --arg l "$listen" '
-        map(
-            if .type=="tun" then .
-            elif ((.tag // "") | test("^(hy2|vless|vless-tls|socks|anytls)-in-[0-9]+$"))
-                then .listen=$l
-            else . end
-        )' <<< "$CFG_INBOUNDS") || return 1
+        map(if .type=="tun" then .
+            elif ((.tag // "") | test("^(hy2|vless|vless-tls|socks|anytls)-in-[0-9]+$")) then .listen=$l
+            else . end)' <<< "$CFG_INBOUNDS") || return 1
 }
-FN_EOF
-if replace_func "$SCRIPT" cfg_load_inbounds "$WORK/f1"; then CHANGES="$CHANGES cfg_load_inbounds"; else SKIPPED="$SKIPPED cfg_load_inbounds"; fi
+FN
+replace_func "$SCRIPT" cfg_load_inbounds "$WORK/f1" && CHANGES="$CHANGES load_inbounds" || SKIPPED="$SKIPPED load_inbounds"
 
-# ===== 修复2: gen_hy2_link — insecure=1 与 pinSHA256 并存 =====
-cat > "$WORK/f2" <<'FN_EOF'
+# ===== 2. gen_hy2_link — insecure 与 pin 并存 =====
+cat > "$WORK/f2" <<'FN'
 gen_hy2_link() {
     local port="$1" ip="$2" h pass obfs sni fp link
     h=$(format_host_for_uri "$ip")
     pass="${NODE_HY2_PASSWORD[$port]}"; obfs="${NODE_HY2_OBFS[$port]:-}"; sni="${NODE_HY2_SNI[$port]:-}"
     fp=$(node_cert_fp_hex "hy2-in-${port}") || fp=""
-    # insecure=1 保底（兼容 sing-box 内核 / NekoBox）；pinSHA256 供官方 hysteria2 客户端做额外校验
     link="hy2://$(url_encode "$pass")@${h}:${port}?sni=${sni}&alpn=h3&insecure=1"
     [ -n "$fp" ] && link="${link}&pinSHA256=${fp}"
     [ -n "$obfs" ] && link="${link}&obfs=salamander&obfs-password=$(url_encode "$obfs")"
     echo "${link}#Hy2-${port}-${ip}"
 }
-FN_EOF
-if replace_func "$SCRIPT" gen_hy2_link "$WORK/f2"; then CHANGES="$CHANGES gen_hy2_link"; else SKIPPED="$SKIPPED gen_hy2_link"; fi
+FN
+replace_func "$SCRIPT" gen_hy2_link "$WORK/f2" && CHANGES="$CHANGES hy2_link" || SKIPPED="$SKIPPED hy2_link"
 
-# ===== 修复3: create_systemd_service — 写归属标记 =====
-cat > "$WORK/f3" <<'FN_EOF'
+# ===== 3. create_systemd_service — 归属标记 =====
+cat > "$WORK/f3" <<'FN'
 create_systemd_service() {
     [ -n "$SINGBOX_CMD" ] || { error "SINGBOX_CMD 未设置，无法创建服务。"; return 1; }
     local tmp; tmp=$(mktemp)
@@ -158,8 +111,7 @@ depend() {
 }
 EOF
         if [ -f /etc/init.d/sing-box ] && cmp -s "$tmp" /etc/init.d/sing-box; then
-            rm -f "$tmp"
-            touch /etc/init.d/sing-box.by-script 2>/dev/null || true
+            rm -f "$tmp"; touch /etc/init.d/sing-box.by-script 2>/dev/null || true
             info "OpenRC 服务未变化，跳过重写。"; return 0
         fi
         mv -f "$tmp" /etc/init.d/sing-box; chmod +x /etc/init.d/sing-box
@@ -185,8 +137,7 @@ LimitNOFILE=1000000
 WantedBy=multi-user.target
 EOF
         if [ -f "$SINGBOX_SERVICE_FILE" ] && cmp -s "$tmp" "$SINGBOX_SERVICE_FILE"; then
-            rm -f "$tmp"
-            touch /etc/systemd/system/sing-box.service.by-script 2>/dev/null || true
+            rm -f "$tmp"; touch /etc/systemd/system/sing-box.service.by-script 2>/dev/null || true
             info "Systemd 服务单元未变化，跳过重写。"; return 0
         fi
         mv -f "$tmp" "$SINGBOX_SERVICE_FILE"; chmod 644 "$SINGBOX_SERVICE_FILE"
@@ -196,11 +147,11 @@ EOF
         success "Systemd 服务已创建并设为开机自启。"
     fi
 }
-FN_EOF
-if replace_func "$SCRIPT" create_systemd_service "$WORK/f3"; then CHANGES="$CHANGES create_systemd_service"; else SKIPPED="$SKIPPED create_systemd_service"; fi
+FN
+replace_func "$SCRIPT" create_systemd_service "$WORK/f3" && CHANGES="$CHANGES create_service" || SKIPPED="$SKIPPED create_service"
 
-# ===== 修复4: _remove_service_files — 只删脚本创建的服务 =====
-cat > "$WORK/f4" <<'FN_EOF'
+# ===== 4. _remove_service_files — 只删有标记的 =====
+cat > "$WORK/f4" <<'FN'
 _remove_service_files() {
     svc_stop &>/dev/null || true
     svc_disable &>/dev/null || true
@@ -217,23 +168,19 @@ _remove_service_files() {
             warn "检测到 /etc/init.d/sing-box 非脚本创建，保留。"
         fi
     fi
-    if [ -f /etc/systemd/system/sing-box.service.d/10-donot_touch.conf ]; then
-        rm -f /etc/systemd/system/sing-box.service.d/10-donot_touch.conf
-    fi
+    [ -f /etc/systemd/system/sing-box.service.d/10-donot_touch.conf ] && rm -f /etc/systemd/system/sing-box.service.d/10-donot_touch.conf
     rmdir /etc/systemd/system/sing-box.service.d 2>/dev/null || true
     svc_daemon_reload || true
 }
-FN_EOF
-if replace_func "$SCRIPT" _remove_service_files "$WORK/f4"; then CHANGES="$CHANGES _remove_service_files"; else SKIPPED="$SKIPPED _remove_service_files"; fi
+FN
+replace_func "$SCRIPT" _remove_service_files "$WORK/f4" && CHANGES="$CHANGES rm_service" || SKIPPED="$SKIPPED rm_service"
 
-# ===== 修复5: _remove_binaries — 只删脚本安装的二进制 =====
-cat > "$WORK/f5" <<'FN_EOF'
+# ===== 5. _remove_binaries — 只删脚本装的 =====
+cat > "$WORK/f5" <<'FN'
 _remove_binaries() {
     local marker="/var/lib/sing-box-manager/installed-by-script"
     local exe=""
-    if [ -f "$marker" ]; then
-        exe=$(cat "$marker" 2>/dev/null || true)
-    fi
+    [ -f "$marker" ] && exe=$(cat "$marker" 2>/dev/null || true)
     if [ -n "$exe" ] && [ -f "$exe" ]; then
         rm -f "$exe" 2>/dev/null || true
         info "已删除脚本安装的二进制: $exe"
@@ -248,31 +195,25 @@ _remove_binaries() {
     rm -f "$marker" 2>/dev/null || true
     rm -rf /var/lib/sing-box-manager 2>/dev/null || true
 }
-FN_EOF
-if replace_func "$SCRIPT" _remove_binaries "$WORK/f5"; then CHANGES="$CHANGES _remove_binaries"; else SKIPPED="$SKIPPED _remove_binaries"; fi
+FN
+replace_func "$SCRIPT" _remove_binaries "$WORK/f5" && CHANGES="$CHANGES rm_bin" || SKIPPED="$SKIPPED rm_bin"
 
-# ===== 修复6: install_singbox_core 成功后写二进制来源标记 =====
-cat > "$WORK/ins_after.txt" <<'INS_EOF'
+# ===== 6. install_singbox_core — 写二进制来源标记 =====
+cat > "$WORK/ins_mark.txt" <<'INS'
         mkdir -p /var/lib/sing-box-manager 2>/dev/null || true
         echo "$SINGBOX_CMD" > /var/lib/sing-box-manager/installed-by-script 2>/dev/null || true
         chmod 644 /var/lib/sing-box-manager/installed-by-script 2>/dev/null || true
-INS_EOF
-if grep -q '安装后仍找不到 sing-box 命令，请检查 PATH' "$SCRIPT"; then
-    if grep -q 'installed-by-script' "$SCRIPT"; then
-        SKIPPED="$SKIPPED install_singbox_core-marker(already)"
-    else
-        if insert_after_line "$SCRIPT" '安装后仍找不到 sing-box 命令，请检查 PATH' "$WORK/ins_after.txt"; then
-            CHANGES="$CHANGES install_singbox_core-marker"
-        else
-            SKIPPED="$SKIPPED install_singbox_core-marker"
-        fi
-    fi
+INS
+if grep -q 'installed-by-script' "$SCRIPT"; then
+    SKIPPED="$SKIPPED bin_marker(already)"
+elif insert_after "$SCRIPT" '安装后仍找不到 sing-box 命令，请检查 PATH' "$WORK/ins_mark.txt"; then
+    CHANGES="$CHANGES bin_marker"
 else
-    SKIPPED="$SKIPPED install_singbox_core-marker"
+    SKIPPED="$SKIPPED bin_marker"
 fi
 
-# ===== 修复7: install_script_shortcut — src==dst 时跳过 cp =====
-cat > "$WORK/f7" <<'FN_EOF'
+# ===== 7. install_script_shortcut — src==dst 跳过 cp =====
+cat > "$WORK/f7" <<'FN'
 install_script_shortcut() {
     local dir name src shortcut="/usr/local/bin/sb" legacy="/usr/local/bin/install.sh"
     dir=$(cd "$(dirname "$0")" && pwd); name=$(basename "$0"); src="${dir}/${name}"
@@ -287,9 +228,7 @@ install_script_shortcut() {
     local pdir="/usr/local/lib/sing-box-manager"
     local protected="${pdir}/sing-box-manager.sh"
     mkdir -p "$pdir"; chmod 755 "$pdir"
-    if [ "$src" != "$protected" ]; then
-        cp -f "$src" "$protected"
-    fi
+    if [ "$src" != "$protected" ]; then cp -f "$src" "$protected"; fi
     chown root:root "$pdir" "$protected" 2>/dev/null || true
     chmod 755 "$protected"
     local quoted="'${protected//\'/\'\\\'\'}'"
@@ -303,11 +242,11 @@ install_script_shortcut() {
     chmod 755 "$shortcut"
     success "快捷命令 sb 安装完成，之后可直接输入 sb 进入菜单。"
 }
-FN_EOF
-if replace_func "$SCRIPT" install_script_shortcut "$WORK/f7"; then CHANGES="$CHANGES install_script_shortcut"; else SKIPPED="$SKIPPED install_script_shortcut"; fi
+FN
+replace_func "$SCRIPT" install_script_shortcut "$WORK/f7" && CHANGES="$CHANGES shortcut" || SKIPPED="$SKIPPED shortcut"
 
-# ===== 修复8: io_mode_menu — OUTBOUND_MODE 失败回滚 =====
-cat > "$WORK/f9" <<'FN_EOF'
+# ===== 8. io_mode_menu — 失败回滚 =====
+cat > "$WORK/f8" <<'FN'
 io_mode_menu() {
     info "刷新服务器 IP 检测..."; get_server_ips || true
     while true; do
@@ -332,59 +271,47 @@ io_mode_menu() {
         if [ "$new_out" = "v6" ] && [ -z "${LAST_SERVER_IP6:-}" ]; then
             error "服务器未检测到公网 IPv6，无法启用仅 v6 出站"; pause; continue
         fi
-        local old_out="$OUTBOUND_MODE"
-        OUTBOUND_MODE="$new_out"
+        local old_out="$OUTBOUND_MODE"; OUTBOUND_MODE="$new_out"
         info "即将应用: 出站=$(_io_mode_label "$OUTBOUND_MODE")"
         local yn; read -rp "确认应用并重启 sing-box? (y/N): " yn || yn="n"
         if [[ "$yn" =~ ^[Yy]$ ]]; then
-            if apply_outbound_mode; then
-                :
-            else
+            if apply_outbound_mode; then :; else
                 OUTBOUND_MODE="$old_out"
                 warn "应用失败，已恢复为: $(_io_mode_label "$OUTBOUND_MODE")"
             fi
         else
-            OUTBOUND_MODE="$old_out"
-            info "已取消"
+            OUTBOUND_MODE="$old_out"; info "已取消"
         fi
         pause
     done
 }
-FN_EOF
-if replace_func "$SCRIPT" io_mode_menu "$WORK/f9"; then CHANGES="$CHANGES io_mode_menu"; else SKIPPED="$SKIPPED io_mode_menu"; fi
+FN
+replace_func "$SCRIPT" io_mode_menu "$WORK/f8" && CHANGES="$CHANGES io_mode" || SKIPPED="$SKIPPED io_mode"
 
-# ===== 修复9: _relay_build_rules_json — jq 失败时报错而非静默清空 =====
-cat > "$WORK/f10" <<'FN_EOF'
+# ===== 9. _relay_build_rules_json — jq 失败报错 =====
+cat > "$WORK/f9" <<'FN'
 _relay_build_rules_json() {
     local existing="${1:-}" _tline _inb_src
     local -A _inb_set=()
     if [ -n "$existing" ]; then
         if ! _inb_src=$(jq -r '.[]? | .tag // empty' <<< "$existing" 2>/dev/null); then
-            error "解析现有 inbounds 失败（JSON 损坏）。"
-            return 1
+            error "解析现有 inbounds 失败（JSON 损坏）。"; return 1
         fi
         while IFS= read -r _tline; do [ -n "$_tline" ] && _inb_set["$_tline"]=1; done <<< "$_inb_src"
     elif [ -f "$SINGBOX_CONFIG_FILE" ]; then
         if ! _inb_src=$(jq -r '.inbounds[]? | .tag // empty' "$SINGBOX_CONFIG_FILE" 2>/dev/null); then
-            error "配置文件损坏，无法读取 inbound 列表，已中止（避免规则被静默清空）。"
-            return 1
+            error "配置文件损坏，无法读取 inbound 列表，已中止（避免规则被静默清空）。"; return 1
         fi
         while IFS= read -r _tline; do [ -n "$_tline" ] && _inb_set["$_tline"]=1; done <<< "$_inb_src"
     fi
-    _relay_check_inb() {
-        [ -n "${_inb_set[$1]:-}" ]
-    }
-    local _rt _tag _p _m _v _inb _it _r
-    local US=$'\x1f'
+    _relay_check_inb() { [ -n "${_inb_set[$1]:-}" ]; }
+    local _rt _tag _p _m _v _inb _it _r; local US=$'\x1f'
     local _rtf; _rtf=$(mktemp) || { error "创建规则临时文件失败。"; unset -f _relay_check_inb; return 1; }
     for _r in "${DOMAIN_ROUTES[@]}"; do
         IFS='|' read -r _inb _m _v _rt <<< "$_r"
         [ -z "$_inb" ] || [ -z "$_m" ] || [ -z "$_v" ] || [ -z "$_rt" ] && continue
         [ -z "${RELAY_JSON[$_rt]:-}" ] && continue
-        case "$_m" in
-            domain|domain_suffix|domain_keyword|ip_cidr) ;;
-            *) continue ;;
-        esac
+        case "$_m" in domain|domain_suffix|domain_keyword|ip_cidr) ;; *) continue ;; esac
         local -a _inbounds=()
         if [ "$_inb" == "all" ]; then
             for _p in "${!NODE_HY2_PASSWORD[@]}"; do _inbounds+=("hy2-in-${_p}"); done
@@ -424,62 +351,132 @@ _relay_build_rules_json() {
             if .[0] == "D" and (.[2] == "domain" or .[2] == "domain_suffix" or .[2] == "domain_keyword" or .[2] == "ip_cidr")
             then {inbound:[.[1]], (.[2]):[.[3]], outbound:.[4]}
             elif .[0] == "B" then {inbound:[.[1]], outbound:.[2]}
-            else empty end ]
-    ' "$_rtf" 2>/dev/null); then
-        rm -f "$_rtf" 2>/dev/null || true
-        unset -f _relay_check_inb
-        error "构建路由规则失败。"
-        return 1
+            else empty end ]' "$_rtf" 2>/dev/null); then
+        rm -f "$_rtf" 2>/dev/null || true; unset -f _relay_check_inb
+        error "构建路由规则失败。"; return 1
     fi
-    rm -f "$_rtf" 2>/dev/null || true
-    unset -f _relay_check_inb
+    rm -f "$_rtf" 2>/dev/null || true; unset -f _relay_check_inb
     [ -n "$rules" ] || rules='[{"action":"sniff"}]'
     printf '%s' "$rules"
 }
-FN_EOF
-if replace_func "$SCRIPT" _relay_build_rules_json "$WORK/f10"; then CHANGES="$CHANGES _relay_build_rules_json"; else SKIPPED="$SKIPPED _relay_build_rules_json"; fi
+FN
+replace_func "$SCRIPT" _relay_build_rules_json "$WORK/f9" && CHANGES="$CHANGES rules_build" || SKIPPED="$SKIPPED rules_build"
 
-# ===== 修复10: .timestamp 表达式 =====
-if str_replace "$SCRIPT" '.timestamp = (.timestamp // true)' \
-    '.timestamp = (if has("timestamp") then .timestamp else true end)'; then
-    CHANGES="$CHANGES timestamp-expr"
-else
-    SKIPPED="$SKIPPED timestamp-expr"
-fi
+# ===== 10. timestamp 表达式 =====
+str_replace "$SCRIPT" '.timestamp = (.timestamp // true)' '.timestamp = (if has("timestamp") then .timestamp else true end)' \
+    && CHANGES="$CHANGES timestamp" || SKIPPED="$SKIPPED timestamp"
 
-# ===== 修复11: .final = (.final // "direct") → .final = "direct"（2 处） =====
+# ===== 11. route.final 固定 direct（2 处）=====
 if str_replace "$SCRIPT" '.final = (.final // "direct")' '.final = "direct"'; then
-    CHANGES="$CHANGES final-1"
-    if str_replace "$SCRIPT" '.final = (.final // "direct")' '.final = "direct"'; then
-        CHANGES="$CHANGES final-2"
-    fi
+    CHANGES="$CHANGES final1"
+    str_replace "$SCRIPT" '.final = (.final // "direct")' '.final = "direct"' && CHANGES="$CHANGES final2"
 else
     SKIPPED="$SKIPPED final"
 fi
 
-# ===== 修复12: /var/log/messages 只删 sing-box 自身行 =====
-if str_replace "$SCRIPT" \
-    "sed -i '/sing-box/d' /var/log/messages 2>/dev/null || true" \
-    "sed -i -E '/^[A-Z][a-z]{2} [ 0-9]{2} [0-9:]{8} [^ ]+ sing-box(\\[[0-9]+\\])?:/d' /var/log/messages 2>/dev/null || true"; then
-    CHANGES="$CHANGES log-sed"
+# ===== 12. 删除 walk(del(.domain_strategy))，保留用户自定义字段 =====
+if grep -q 'walk(if type=="object" then del(.domain_strategy) else . end)' "$SCRIPT"; then
+    str_replace "$SCRIPT" '| walk(if type=="object" then del(.domain_strategy) else . end)' ''
+    str_replace "$SCRIPT" 'walk(if type=="object" then del(.domain_strategy) else . end)| ' ''
+    str_replace "$SCRIPT" 'walk(if type=="object" then del(.domain_strategy) else . end) | ' ''
+    str_replace "$SCRIPT" 'walk(if type=="object" then del(.domain_strategy) else . end)' ''
+    CHANGES="$CHANGES walk-removed"
 else
-    SKIPPED="$SKIPPED log-sed"
+    SKIPPED="$SKIPPED walk-removed"
 fi
+
+# ===== 13. /var/log/messages 只删 sing-box 自身行 =====
+if str_replace "$SCRIPT" "sed -i '/sing-box/d' /var/log/messages 2>/dev/null || true" \
+    "sed -i -E '/^[A-Z][a-z]{2} [ 0-9]{2} [0-9:]{8} [^ ]+ sing-box(\\[[0-9]+\\])?:/d' /var/log/messages 2>/dev/null || true"; then
+    CHANGES="$CHANGES log_sed"
+else
+    SKIPPED="$SKIPPED log_sed"
+fi
+
+# ===== 14. reload_nodes_from_config — 多 short_id 保留 =====
+cat > "$WORK/f14" <<'FN'
+reload_nodes_from_config() {
+    [ -f "$SINGBOX_CONFIG_FILE" ] || { warn "配置文件不存在"; return 1; }
+    local total row tag port pass uuid user sni obfs sid priv ttype tpath tsvc
+    total=$(jq '.inbounds | length' "$SINGBOX_CONFIG_FILE" 2>/dev/null) || total=0
+    [ "$total" -eq 0 ] && return 0
+    while IFS= read -r row; do
+        [ -z "$row" ] && continue
+        row="${row//$'\t'/$'\x1f'}"
+        IFS=$'\x1f' read -r tag port pass uuid user sni obfs sid priv ttype tpath tsvc <<< "$row"
+        [ -z "$tag" ] && continue; [ -z "$port" ] && continue
+        case "$tag" in
+            hy2-in-*)
+                [ -n "$pass" ] && NODE_HY2_PASSWORD["$port"]="$pass"
+                NODE_HY2_SNI["$port"]="$sni"; NODE_HY2_OBFS["$port"]="$obfs" ;;
+            vless-in-*)
+                NODE_REALITY_UUID["$port"]="$uuid"; NODE_REALITY_SNI["$port"]="$sni"
+                [ -n "$sid" ] && NODE_REALITY_SHORT_ID["$port"]="$sid"
+                if [ -z "${NODE_REALITY_PUBLIC_KEY[$port]:-}" ] && [ -n "$priv" ]; then
+                    local pub; pub=$(reality_pubkey_from_private "$priv" 2>/dev/null) || pub=""
+                    if [ -n "$pub" ]; then NODE_REALITY_PUBLIC_KEY["$port"]="$pub"; info "Reality 端口 $port 公钥已由私钥推导恢复。"
+                    else warn "Reality 端口 $port 公钥推导失败，导入链接可能不完整。"; fi
+                fi ;;
+            vless-tls-in-*)
+                NODE_VLESS_TLS_UUID["$port"]="$uuid"; NODE_VLESS_TLS_SNI["$port"]="$sni"
+                [ -z "$ttype" ] && ttype="tcp"
+                NODE_VLESS_TLS_TYPE["$port"]="$ttype"
+                NODE_VLESS_TLS_PATH["$port"]="$tpath"; NODE_VLESS_TLS_SVC["$port"]="$tsvc" ;;
+            socks-in-*)
+                NODE_SOCKS5_USER["$port"]="$user"; NODE_SOCKS5_PASS["$port"]="$pass" ;;
+            anytls-in-*)
+                NODE_ANYTLS_PASSWORD["$port"]="$pass"; NODE_ANYTLS_SNI["$port"]="$sni" ;;
+        esac
+    done < <(jq -r '.inbounds // [] | .[] | [
+            (.tag // ""), ((.listen_port // "") | tostring),
+            (.users[0].password // ""), (.users[0].uuid // ""), (.users[0].username // ""),
+            (.tls.server_name // ""), (.obfs.password // ""),
+            (.tls.reality.short_id | if type=="array" then (join(",")) elif type=="string" then . else "" end),
+            (.tls.reality.private_key // ""),
+            (.transport.type // ""), (.transport.path // ""), (.transport.service_name // "")
+        ] | @tsv' "$SINGBOX_CONFIG_FILE" 2>/dev/null)
+    save_persistent_info >/dev/null 2>&1 || true
+    success "已从配置文件重新加载节点信息到持久化。"
+}
+FN
+replace_func "$SCRIPT" reload_nodes_from_config "$WORK/f14" && CHANGES="$CHANGES reload" || SKIPPED="$SKIPPED reload"
+
+# ===== 15. save_relays_to_file — desc 清洗 \x1f\n\r =====
+if str_replace "$SCRIPT" 'd="${RELAY_DESC[$t]:-}"; d="${d//|/｜}"' \
+    'd="${RELAY_DESC[$t]:-}"; d="${d//|/｜}"; d="${d//$'"'"'\x1f'"'"'/}"; d="${d//$'"'"'\n'"'"'/}"; d="${d//$'"'"'\r'"'"'/}"'; then
+    CHANGES="$CHANGES desc_clean"
+else
+    SKIPPED="$SKIPPED desc_clean"
+fi
+
+# ===== 16. main_entry — renew-anytls 提前 =====
+cat > "$WORK/f16" <<'FN'
+main_entry() {
+    check_root
+    detect_system
+    if [ "${1:-}" == "renew-anytls" ]; then
+        find_and_set_singbox_cmd
+        load_persistent_info
+        renew_anytls_certs
+        exit 0
+    fi
+    check_dependencies
+    find_and_set_singbox_cmd
+    load_persistent_info
+    load_relays_from_file
+    ensure_sb_shortcut
+    while true; do
+        show_menu
+    done
+}
+FN
+replace_func "$SCRIPT" main_entry "$WORK/f16" && CHANGES="$CHANGES main_entry" || SKIPPED="$SKIPPED main_entry"
 
 # ===== 结果 =====
 echo ""
 echo "=== 修复结果 ==="
-if [ -n "$CHANGES" ]; then
-    echo "✅ 已完成:"
-    for x in $CHANGES; do echo "   - $x"; done
-else
-    echo "⚠ 未做任何修改（可能已修复或版本不匹配）"
-fi
-if [ -n "$SKIPPED" ]; then
-    echo ""
-    echo "⚠ 跳过:"
-    for x in $SKIPPED; do echo "   - $x"; done
-fi
+[ -n "$CHANGES" ] && { echo "✅ 已完成:"; for x in $CHANGES; do echo "   - $x"; done; } || echo "⚠ 未做任何修改"
+[ -n "$SKIPPED" ] && { echo ""; echo "⚠ 跳过（未匹配到原代码）:"; for x in $SKIPPED; do echo "   - $x"; done; }
 
 if bash -n "$SCRIPT" 2>/dev/null; then
     echo ""
@@ -487,34 +484,19 @@ if bash -n "$SCRIPT" 2>/dev/null; then
     echo "  ✅ 语法校验通过，全部修复完成！"
     echo "════════════════════════════════════════════"
     echo ""
-    echo "修复清单："
-    echo "  [P0-1] cfg_load_inbounds: 只改脚本自己创建的 inbound"
-    echo "  [P0-2] gen_hy2_link: insecure=1 与 pinSHA256 并存"
-    echo "  [P0-3] create_systemd_service: 写 .by-script 归属标记"
-    echo "  [P0-4] _remove_service_files: 只删有标记的 service"
-    echo "  [P0-5] _remove_binaries: 只删脚本安装的二进制"
-    echo "  [P0-6] install_singbox_core: 写二进制来源标记"
-    echo "  [P0-7] route.final: 固定为 direct（共 2 处）"
-    echo "  [P1-8] io_mode_menu: 失败回滚 OUTBOUND_MODE"
-    echo "  [P1-9] _relay_build_rules_json: jq 失败报错不静默"
-    echo "  [P1-10] install_script_shortcut: src==dst 跳过 cp"
-    echo "  [P2-11] log.level.timestamp: false 不再被改 true"
-    echo "  [P2-12] /var/log/messages: 只删 sing-box 自身行"
+    echo "本次修复 16 项："
+    echo "  P0 核心安全/功能问题 8 项"
+    echo "  P1 中等风险问题 3 项"
+    echo "  P2 低风险/卫生问题 5 项"
     echo ""
     echo "📦 备份: $BK"
     echo "🔙 回滚: cp $BK $SCRIPT"
     echo ""
-    echo "💡 生效方式:"
-    echo "  • 直接 sudo sb 重新进菜单"
-    echo "  • Hy2 已连客户端: 删除旧节点，重新导入新链接（含 insecure=1）"
-    echo "  • 下次「更新内核」或「加节点」后，二进制/service 归属标记自动建立"
-    echo "  • 旧版脚本装的 sing-box：卸载时不会删二进制，会提示你手动处理"
+    echo "💡 生效: sudo sb 重新进菜单"
 else
     echo ""
-    echo "❌ 语法校验失败，正在自动回滚..."
+    echo "❌ 语法校验失败，正在回滚..."
     cp -f "$BK" "$SCRIPT"
-    echo "✅ 已恢复原文件"
-    echo ""
     bash -n "$SCRIPT" 2>&1 | head -10
     exit 1
 fi
