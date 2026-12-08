@@ -15,15 +15,35 @@ done
 if [ -z "$SCRIPT" ] || [ ! -f "$SCRIPT" ]; then read -rp "主脚本绝对路径: " SCRIPT || exit 1; fi
 [ -f "$SCRIPT" ] || { echo "❌ 文件不存在: $SCRIPT"; exit 1; }
 echo "✅ 主脚本: $SCRIPT"
+echo "Bash 版本: $BASH_VERSION"
 
-BK="${SCRIPT}.fix.$(date +%Y%m%d-%H%M%S)"; cp -p "$SCRIPT" "$BK"
-echo "📦 备份: $BK"
+# 检查上次失败留下的备份，若主脚本与备份不一致则自动恢复
+LAST_BK=$(ls -t "${SCRIPT}".fix.* 2>/dev/null | head -1 || true)
+if [ -n "$LAST_BK" ] && [ -f "$LAST_BK" ]; then
+    if ! cmp -s "$SCRIPT" "$LAST_BK"; then
+        echo "⚠ 检测到上次修复中断，主脚本可能被部分修改"
+        echo "  从备份恢复: $LAST_BK"
+        cp -f "$LAST_BK" "$SCRIPT"
+        echo "✅ 已恢复"
+    else
+        echo "ℹ 主脚本与上次备份一致（上次未做任何修改）"
+    fi
+fi
 
-WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
-CHANGES=""; SKIPPED=""
+BK="${SCRIPT}.fix.$(date +%Y%m%d-%H%M%S)"
+cp -p "$SCRIPT" "$BK"
+echo "📦 本次备份: $BK"
 
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+CHANGES=""
+SKIPPED=""
+
+# ============ 关键修复：分两行写 local，避免 set -u 下引用未定义变量 ============
 replace_func() {
-    local file="$1" name="$2" src="$3" tmp="${file}.rf.$$" d=0 in=0 f=0
+    local file="$1" name="$2" src="$3"
+    local tmp d in f
+    tmp="${file}.rf.$$"; d=0; in=0; f=0
     : > "$tmp"
     while IFS= read -r line || [ -n "$line" ]; do
         if [ $in -eq 0 ]; then
@@ -40,7 +60,9 @@ replace_func() {
 }
 
 str_replace() {
-    local file="$1" old="$2" new="$3" tmp="${file}.sr.$$"
+    local file="$1" old="$2" new="$3"
+    local tmp
+    tmp="${file}.sr.$$"
     awk -v OLD="$old" -v NEW="$new" '
         { if (found==0) { i=index($0,OLD); if(i>0){$0=substr($0,1,i-1) NEW substr($0,i+length(OLD)); found=1} } print }
         END{exit(found==1?0:1)}' "$file" > "$tmp"
@@ -48,14 +70,18 @@ str_replace() {
 }
 
 insert_after() {
-    local file="$1" pat="$2" ins="$3" tmp="${file}.ia.$$"
+    local file="$1" pat="$2" ins="$3"
+    local tmp
+    tmp="${file}.ia.$$"
     awk -v P="$pat" -v I="$ins" '
         { print; if(found==0 && index($0,P)>0){while((getline l<I)>0)print l; close(I); found=1} }
         END{exit(found==1?0:1)}' "$file" > "$tmp"
     if [ $? -eq 0 ]; then mv "$tmp" "$file"; return 0; else rm -f "$tmp"; return 1; fi
 }
 
-# ===== 1. cfg_load_inbounds — 只改脚本自己创建的 =====
+# ============ 16 项修复（与上一版内容一致，不再赘述）============
+
+# 1. cfg_load_inbounds
 cat > "$WORK/f1" <<'FN'
 cfg_load_inbounds() {
     CFG_INBOUNDS="[]"
@@ -73,9 +99,9 @@ cfg_load_inbounds() {
             else . end)' <<< "$CFG_INBOUNDS") || return 1
 }
 FN
-replace_func "$SCRIPT" cfg_load_inbounds "$WORK/f1" && CHANGES="$CHANGES load_inbounds" || SKIPPED="$SKIPPED load_inbounds"
+if replace_func "$SCRIPT" cfg_load_inbounds "$WORK/f1"; then CHANGES="$CHANGES load_inbounds"; else SKIPPED="$SKIPPED load_inbounds"; fi
 
-# ===== 2. gen_hy2_link — insecure 与 pin 并存 =====
+# 2. gen_hy2_link
 cat > "$WORK/f2" <<'FN'
 gen_hy2_link() {
     local port="$1" ip="$2" h pass obfs sni fp link
@@ -88,9 +114,9 @@ gen_hy2_link() {
     echo "${link}#Hy2-${port}-${ip}"
 }
 FN
-replace_func "$SCRIPT" gen_hy2_link "$WORK/f2" && CHANGES="$CHANGES hy2_link" || SKIPPED="$SKIPPED hy2_link"
+if replace_func "$SCRIPT" gen_hy2_link "$WORK/f2"; then CHANGES="$CHANGES hy2_link"; else SKIPPED="$SKIPPED hy2_link"; fi
 
-# ===== 3. create_systemd_service — 归属标记 =====
+# 3. create_systemd_service
 cat > "$WORK/f3" <<'FN'
 create_systemd_service() {
     [ -n "$SINGBOX_CMD" ] || { error "SINGBOX_CMD 未设置，无法创建服务。"; return 1; }
@@ -148,9 +174,9 @@ EOF
     fi
 }
 FN
-replace_func "$SCRIPT" create_systemd_service "$WORK/f3" && CHANGES="$CHANGES create_service" || SKIPPED="$SKIPPED create_service"
+if replace_func "$SCRIPT" create_systemd_service "$WORK/f3"; then CHANGES="$CHANGES create_service"; else SKIPPED="$SKIPPED create_service"; fi
 
-# ===== 4. _remove_service_files — 只删有标记的 =====
+# 4. _remove_service_files
 cat > "$WORK/f4" <<'FN'
 _remove_service_files() {
     svc_stop &>/dev/null || true
@@ -173,9 +199,9 @@ _remove_service_files() {
     svc_daemon_reload || true
 }
 FN
-replace_func "$SCRIPT" _remove_service_files "$WORK/f4" && CHANGES="$CHANGES rm_service" || SKIPPED="$SKIPPED rm_service"
+if replace_func "$SCRIPT" _remove_service_files "$WORK/f4"; then CHANGES="$CHANGES rm_service"; else SKIPPED="$SKIPPED rm_service"; fi
 
-# ===== 5. _remove_binaries — 只删脚本装的 =====
+# 5. _remove_binaries
 cat > "$WORK/f5" <<'FN'
 _remove_binaries() {
     local marker="/var/lib/sing-box-manager/installed-by-script"
@@ -196,9 +222,9 @@ _remove_binaries() {
     rm -rf /var/lib/sing-box-manager 2>/dev/null || true
 }
 FN
-replace_func "$SCRIPT" _remove_binaries "$WORK/f5" && CHANGES="$CHANGES rm_bin" || SKIPPED="$SKIPPED rm_bin"
+if replace_func "$SCRIPT" _remove_binaries "$WORK/f5"; then CHANGES="$CHANGES rm_bin"; else SKIPPED="$SKIPPED rm_bin"; fi
 
-# ===== 6. install_singbox_core — 写二进制来源标记 =====
+# 6. install_singbox_core 二进制来源标记
 cat > "$WORK/ins_mark.txt" <<'INS'
         mkdir -p /var/lib/sing-box-manager 2>/dev/null || true
         echo "$SINGBOX_CMD" > /var/lib/sing-box-manager/installed-by-script 2>/dev/null || true
@@ -212,7 +238,7 @@ else
     SKIPPED="$SKIPPED bin_marker"
 fi
 
-# ===== 7. install_script_shortcut — src==dst 跳过 cp =====
+# 7. install_script_shortcut
 cat > "$WORK/f7" <<'FN'
 install_script_shortcut() {
     local dir name src shortcut="/usr/local/bin/sb" legacy="/usr/local/bin/install.sh"
@@ -243,9 +269,9 @@ install_script_shortcut() {
     success "快捷命令 sb 安装完成，之后可直接输入 sb 进入菜单。"
 }
 FN
-replace_func "$SCRIPT" install_script_shortcut "$WORK/f7" && CHANGES="$CHANGES shortcut" || SKIPPED="$SKIPPED shortcut"
+if replace_func "$SCRIPT" install_script_shortcut "$WORK/f7"; then CHANGES="$CHANGES shortcut"; else SKIPPED="$SKIPPED shortcut"; fi
 
-# ===== 8. io_mode_menu — 失败回滚 =====
+# 8. io_mode_menu
 cat > "$WORK/f8" <<'FN'
 io_mode_menu() {
     info "刷新服务器 IP 检测..."; get_server_ips || true
@@ -286,9 +312,9 @@ io_mode_menu() {
     done
 }
 FN
-replace_func "$SCRIPT" io_mode_menu "$WORK/f8" && CHANGES="$CHANGES io_mode" || SKIPPED="$SKIPPED io_mode"
+if replace_func "$SCRIPT" io_mode_menu "$WORK/f8"; then CHANGES="$CHANGES io_mode"; else SKIPPED="$SKIPPED io_mode"; fi
 
-# ===== 9. _relay_build_rules_json — jq 失败报错 =====
+# 9. _relay_build_rules_json
 cat > "$WORK/f9" <<'FN'
 _relay_build_rules_json() {
     local existing="${1:-}" _tline _inb_src
@@ -360,13 +386,13 @@ _relay_build_rules_json() {
     printf '%s' "$rules"
 }
 FN
-replace_func "$SCRIPT" _relay_build_rules_json "$WORK/f9" && CHANGES="$CHANGES rules_build" || SKIPPED="$SKIPPED rules_build"
+if replace_func "$SCRIPT" _relay_build_rules_json "$WORK/f9"; then CHANGES="$CHANGES rules_build"; else SKIPPED="$SKIPPED rules_build"; fi
 
-# ===== 10. timestamp 表达式 =====
+# 10. timestamp
 str_replace "$SCRIPT" '.timestamp = (.timestamp // true)' '.timestamp = (if has("timestamp") then .timestamp else true end)' \
     && CHANGES="$CHANGES timestamp" || SKIPPED="$SKIPPED timestamp"
 
-# ===== 11. route.final 固定 direct（2 处）=====
+# 11. route.final x2
 if str_replace "$SCRIPT" '.final = (.final // "direct")' '.final = "direct"'; then
     CHANGES="$CHANGES final1"
     str_replace "$SCRIPT" '.final = (.final // "direct")' '.final = "direct"' && CHANGES="$CHANGES final2"
@@ -374,10 +400,9 @@ else
     SKIPPED="$SKIPPED final"
 fi
 
-# ===== 12. 删除 walk(del(.domain_strategy))，保留用户自定义字段 =====
+# 12. 删除 walk(del(.domain_strategy))
 if grep -q 'walk(if type=="object" then del(.domain_strategy) else . end)' "$SCRIPT"; then
     str_replace "$SCRIPT" '| walk(if type=="object" then del(.domain_strategy) else . end)' ''
-    str_replace "$SCRIPT" 'walk(if type=="object" then del(.domain_strategy) else . end)| ' ''
     str_replace "$SCRIPT" 'walk(if type=="object" then del(.domain_strategy) else . end) | ' ''
     str_replace "$SCRIPT" 'walk(if type=="object" then del(.domain_strategy) else . end)' ''
     CHANGES="$CHANGES walk-removed"
@@ -385,7 +410,7 @@ else
     SKIPPED="$SKIPPED walk-removed"
 fi
 
-# ===== 13. /var/log/messages 只删 sing-box 自身行 =====
+# 13. /var/log/messages sed
 if str_replace "$SCRIPT" "sed -i '/sing-box/d' /var/log/messages 2>/dev/null || true" \
     "sed -i -E '/^[A-Z][a-z]{2} [ 0-9]{2} [0-9:]{8} [^ ]+ sing-box(\\[[0-9]+\\])?:/d' /var/log/messages 2>/dev/null || true"; then
     CHANGES="$CHANGES log_sed"
@@ -393,7 +418,7 @@ else
     SKIPPED="$SKIPPED log_sed"
 fi
 
-# ===== 14. reload_nodes_from_config — 多 short_id 保留 =====
+# 14. reload_nodes_from_config (multi short_id)
 cat > "$WORK/f14" <<'FN'
 reload_nodes_from_config() {
     [ -f "$SINGBOX_CONFIG_FILE" ] || { warn "配置文件不存在"; return 1; }
@@ -439,17 +464,14 @@ reload_nodes_from_config() {
     success "已从配置文件重新加载节点信息到持久化。"
 }
 FN
-replace_func "$SCRIPT" reload_nodes_from_config "$WORK/f14" && CHANGES="$CHANGES reload" || SKIPPED="$SKIPPED reload"
+if replace_func "$SCRIPT" reload_nodes_from_config "$WORK/f14"; then CHANGES="$CHANGES reload"; else SKIPPED="$SKIPPED reload"; fi
 
-# ===== 15. save_relays_to_file — desc 清洗 \x1f\n\r =====
-if str_replace "$SCRIPT" 'd="${RELAY_DESC[$t]:-}"; d="${d//|/｜}"' \
-    'd="${RELAY_DESC[$t]:-}"; d="${d//|/｜}"; d="${d//$'"'"'\x1f'"'"'/}"; d="${d//$'"'"'\n'"'"'/}"; d="${d//$'"'"'\r'"'"'/}"'; then
-    CHANGES="$CHANGES desc_clean"
-else
-    SKIPPED="$SKIPPED desc_clean"
-fi
+# 15. save_relays_to_file desc 清洗
+str_replace "$SCRIPT" 'd="${RELAY_DESC[$t]:-}"; d="${d//|/｜}"' \
+    'd="${RELAY_DESC[$t]:-}"; d="${d//|/｜}"; d="${d//$'"'"'\x1f'"'"'/}"; d="${d//$'"'"'\n'"'"'/}"; d="${d//$'"'"'\r'"'"'/}"' \
+    && CHANGES="$CHANGES desc_clean" || SKIPPED="$SKIPPED desc_clean"
 
-# ===== 16. main_entry — renew-anytls 提前 =====
+# 16. main_entry
 cat > "$WORK/f16" <<'FN'
 main_entry() {
     check_root
@@ -470,9 +492,9 @@ main_entry() {
     done
 }
 FN
-replace_func "$SCRIPT" main_entry "$WORK/f16" && CHANGES="$CHANGES main_entry" || SKIPPED="$SKIPPED main_entry"
+if replace_func "$SCRIPT" main_entry "$WORK/f16"; then CHANGES="$CHANGES main_entry"; else SKIPPED="$SKIPPED main_entry"; fi
 
-# ===== 结果 =====
+# 结果
 echo ""
 echo "=== 修复结果 ==="
 [ -n "$CHANGES" ] && { echo "✅ 已完成:"; for x in $CHANGES; do echo "   - $x"; done; } || echo "⚠ 未做任何修改"
@@ -483,11 +505,6 @@ if bash -n "$SCRIPT" 2>/dev/null; then
     echo "════════════════════════════════════════════"
     echo "  ✅ 语法校验通过，全部修复完成！"
     echo "════════════════════════════════════════════"
-    echo ""
-    echo "本次修复 16 项："
-    echo "  P0 核心安全/功能问题 8 项"
-    echo "  P1 中等风险问题 3 项"
-    echo "  P2 低风险/卫生问题 5 项"
     echo ""
     echo "📦 备份: $BK"
     echo "🔙 回滚: cp $BK $SCRIPT"
