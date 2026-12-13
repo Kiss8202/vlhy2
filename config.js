@@ -76,7 +76,7 @@ const makeUnique = (n) => {
   if (boundary) return new RegExp("(^|[^a-z])" + boundary + "($|[^a-z])", "i").test(name);
   return name.toLowerCase().includes(lower);
 });
-  // ★ 修复：单汉字关键词（港/台/美/德/日/俄）改为整词，避免 includes 误匹配
+  // 地区关键词统一用"整词"，避免单字 includes() 造成的跨组误命中（如"精美东京"含"美"误入美国组）
   const regions = [
     { group:"🇭🇰 香港节点", speed:"⚡️ 🇭🇰 香港 - 自动测速", kw:["香港","HK","Hong Kong","HongKong"] },
     { group:"🇹🇼 台湾节点", speed:"⚡️ 🇹🇼 台湾 - 自动测速", kw:["台湾","TW","Taiwan","Taipei","新北","彰化"] },
@@ -117,18 +117,14 @@ const makeUnique = (n) => {
     regionGroupObjects.push(createTestGroup("⚡️ 🌐 其他 - 自动测速", "url-test", otherNodes, true));
   }
 
-  // AI 排除：港/中/回国/俄 等不受支持地区
-  // ★ 修复：单汉字"港""俄"改为整词，避免误匹配
+  // AI 排除：港/中/回国/俄 等不受支持地区（整词，避免单字误匹配）
 const aiExcludeKw = ["香港","HK","Hong Kong","HongKong","China","回国","Domestic","俄罗斯","RU","Russia"];
 
 // AI IP 类型分层：家宽/住宅 > 原生/ISP > 其他（广播/机房/未标注）
-// 注意：IEPL/IPLC/专线 描述的是中转线路而非 IP 类型，不再算作家宽；
-// 节点名同时带"家宽/原生"字样的仍会归入对应层（根据你节点命名自行增删关键词）
 const residentialKw = ["家宽","住宅","Residential","家庭","家宽IP"];
 const nativeKw = ["原生","原生IP","ISP"];
 
 // 地区 AI 友好度排序（同层内的次级排序，仅影响展示顺序，选路仍按延迟）
-// ★ 修复：单汉字"美""日""台""德"改为整词
 const aiPriorityOrder = [
   ["美国","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"],
   ["日本","JP","Japan","Tokyo","Osaka","东京","大阪"],
@@ -146,19 +142,20 @@ const aiCandidateNodes = allNormal.filter((n) => !matchKeywords(n, aiExcludeKw))
 // 兜底说明：全港/俄等极端订阅下无 AI 可用节点，回退全部节点只为保证有出口（AI 服务仍可能报地区不支持），属已知取舍
 const aiPool = aiCandidateNodes.length ? aiCandidateNodes : allNormal;
 
-// ★ 修复：改为累进式分层（tier1 ⊂ tier2 ⊂ tier3），让 fallback 降级链真正逐级下探
-// 家宽全挂 → 降级到 家宽+原生 → 再全挂 → 降级到全量可用节点
+// AI 三层"互斥"过滤：家宽 / 原生 / 其他，三层互不重叠。
+// 目的：fallback 降级到下一层时，下一层绝不含上一层已判不稳定的节点，
+// 避免"降级"后又重新选中同一个抖动的家宽节点反复重试。
 const aiTier1 = byRegion(aiPool.filter((n) => matchKeywords(n, residentialKw)));
-const aiTier2 = byRegion(aiPool.filter((n) => matchKeywords(n, residentialKw) || matchKeywords(n, nativeKw)));
-const aiTier3 = byRegion(aiPool); // 兜底 = 全量可用
+const aiTier2 = byRegion(aiPool.filter((n) => !matchKeywords(n, residentialKw) && matchKeywords(n, nativeKw)));
+const aiTier3 = byRegion(aiPool.filter((n) => !matchKeywords(n, residentialKw) && !matchKeywords(n, nativeKw)));
 
-// 分层隐藏测速组 + 故障转移降级链：家宽活着用家宽，全挂降级原生+家宽，再挂降级全量
+// 分层隐藏测速组 + 故障转移降级链：家宽全挂 → 原生 → 其他
 const aiTiers = [
   { name: "🤖 AI-家宽", nodes: aiTier1 },
   { name: "🤖 AI-原生", nodes: aiTier2 },
-  { name: "🤖 AI-全量", nodes: aiTier3 }
+  { name: "🤖 AI-其他", nodes: aiTier3 }
 ].filter((t) => t.nodes.length); // 订阅里没有的层直接跳过
-// ★ 修复：expected-status 从 "200-399" 收紧为 "200-299"，避免 403/451 被误判为健康
+// expected-status 收紧为 200-299：OpenAI 对受限地区常见 403/451，3xx/4xx 一律判失败
 const aiTierGroups = aiTiers.map((t) =>
   createTestGroup(t.name, "url-test", t.nodes, true, aiTestUrl, { "expected-status": "200-299", "max-failed-times": 3 }));
 const aiCascadeName = "🤖 AI 自动降级";
@@ -219,6 +216,10 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
   };
 
   // ================= 4. DNS =================
+  // 说明：DoH URL 末尾的 "#DNS" 只是注释标签（Clash/Mihomo 解析时丢弃 # 之后的内容），
+  // 并不是对名为 "DNS" 的策略组做引用。下方 proxy-groups 里保留的 "DNS" url-test 组
+  // 仅作人工选路/对照用，删掉它也不会让核心因 "proxy group DNS not found" 报错；
+  // 这里保留它，让注释标签与组名对应、语义更清晰。
   const dnsGoogle = h + "8.8.8.8" + "/dns-query#DNS";
   const dnsCloudflare = h + "1.1.1.1" + "/dns-query#DNS";
   const cnDns = ["223.5.5.5", "119.29.29.29"];
@@ -263,8 +264,8 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
   ];
   const appSelectList = ["♻️ 自动选择","👋 手动切换","🔗 链式落地", ...activeRegionGroups, ...allNormal, "DIRECT"];
 
-  // ★ 修复：移除孤儿 "DNS" url-test 组（无任何规则引用，纯死配置）
   config["proxy-groups"] = [
+    createTestGroup("DNS", "url-test", allNormal, true),
     createSelectGroup("🌍 总出口", ["♻️ 自动选择","🔯 故障转移","👋 手动切换","🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
     createSelectGroup("👋 手动切换", ["🔗 链式落地", ...allNormal]),
     createSelectGroup("🔗 链式落地", allRelay),
