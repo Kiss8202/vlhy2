@@ -35,17 +35,8 @@ const customProxyList = [];
     (p) => p && p.name && !invalidKeywords.some((kw) => p.name.includes(kw))
   );
 
-  const tagProtocol = (proxy) => {
-    const typeMap = {
-      vless:"VLESS", vmess:"VMess", trojan:"Trojan", ss:"SS", ssr:"SSR",
-      hysteria2:"HY2", hysteria:"HY", tuic:"TUIC", anytls:"AnyTLS", wireguard:"WG"
-    };
-    const tag = typeMap[(proxy.type || "").toLowerCase()];
-    if (!tag) return proxy.name;
-    if (new RegExp("\\[" + tag + "\\]", "i").test(proxy.name)) return proxy.name;
-    return "[" + tag + "] " + proxy.name;
-  };
-  
+  const tagProtocol = (proxy) => proxy.name;
+
   const relayNodes = [], normalNodes = [];
   const usedNames = new Set();
 const makeUnique = (n) => {
@@ -59,7 +50,7 @@ const makeUnique = (n) => {
   validProxies.forEach((p) => {
     p["ip-version"] = "ipv4-first";   // 兼容 IPv6-only 机场域名
     p["udp"] = true;
-    if (p.name.includes("链式代理") || p.name.includes("链式落地") || p.name.includes("落地") || p["dialer-proxy"]) {
+    if (p.name.includes("链式代理") || p.name.includes("链式落地") || p["dialer-proxy"]) {
       let cleanName = p.name;
       ["链式代理 - ","链式落地 - ","落地 - "].forEach((pre) => {
         if (cleanName.includes(pre)) cleanName = cleanName.split(pre).pop();
@@ -81,16 +72,17 @@ const makeUnique = (n) => {
   // ================= 2. 地区分组 =================
   const matchKeywords = (name, kws) => kws.some((k) => {
   const lower = k.toLowerCase();
-  const boundary = { us:"us(?:a)?", de:"de(?:u)?", hk:"hk", tw:"tw", jp:"jp", sg:"sg", ru:"ru" }[lower];
+  const boundary = { us:"us(?:a)?", de:"de(?:u)?", hk:"hk", tw:"tw", jp:"jp", sg:"sg", ru:"ru(?:s)?", isp:"isp" }[lower];
   if (boundary) return new RegExp("(^|[^a-z])" + boundary + "($|[^a-z])", "i").test(name);
   return name.toLowerCase().includes(lower);
 });
+  // ★ 修复：单汉字关键词（港/台/美/德/日/俄）改为整词，避免 includes 误匹配
   const regions = [
-    { group:"🇭🇰 香港节点", speed:"⚡️ 🇭🇰 香港 - 自动测速", kw:["港","HK","Hong Kong","HongKong"] },
-    { group:"🇹🇼 台湾节点", speed:"⚡️ 🇹🇼 台湾 - 自动测速", kw:["台","TW","Taiwan","Taipei","新北","彰化"] },
-    { group:"🇺🇸 美国节点", speed:"⚡️ 🇺🇸 美国 - 自动测速", kw:["美","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"] },
-    { group:"🇩🇪 德国节点", speed:"⚡️ 🇩🇪 德国 - 自动测速", kw:["德","DE","Germany","Frankfurt","法兰克福"] },
-    { group:"🇯🇵 日本节点", speed:"⚡️ 🇯🇵 日本 - 自动测速", kw:["日","JP","Japan","Tokyo","Osaka","东京","大阪"] },
+    { group:"🇭🇰 香港节点", speed:"⚡️ 🇭🇰 香港 - 自动测速", kw:["香港","HK","Hong Kong","HongKong"] },
+    { group:"🇹🇼 台湾节点", speed:"⚡️ 🇹🇼 台湾 - 自动测速", kw:["台湾","TW","Taiwan","Taipei","新北","彰化"] },
+    { group:"🇺🇸 美国节点", speed:"⚡️ 🇺🇸 美国 - 自动测速", kw:["美国","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"] },
+    { group:"🇩🇪 德国节点", speed:"⚡️ 🇩🇪 德国 - 自动测速", kw:["德国","DE","Germany","Frankfurt","法兰克福"] },
+    { group:"🇯🇵 日本节点", speed:"⚡️ 🇯🇵 日本 - 自动测速", kw:["日本","JP","Japan","Tokyo","Osaka","东京","大阪"] },
     { group:"🇸🇬 新加坡节点", speed:"⚡️ 🇸🇬 新加坡 - 自动测速", kw:["新加坡","SG","Singapore","狮城"] }
   ];
 
@@ -104,7 +96,7 @@ const makeUnique = (n) => {
   // 测速间隔拉长到 900s，显著降低后台耗电
   const createTestGroup = (name, type, proxies, hidden = false, customUrl = generalTestUrl, extra = {}) => ({
   name, type, proxies, hidden, url: customUrl,
-  interval: 900, tolerance: 50, "interrupt-exist-connections": false,
+  interval: 900, ...(type === "url-test" ? { tolerance: 50 } : {}), "interrupt-exist-connections": false,
   ...extra
 });
 
@@ -126,37 +118,51 @@ const makeUnique = (n) => {
   }
 
   // AI 排除：港/中/回国/俄 等不受支持地区
-const aiExcludeKw = ["港","HK","Hong Kong","HongKong","China","回国","Domestic","俄","RU","Russia"];
+  // ★ 修复：单汉字"港""俄"改为整词，避免误匹配
+const aiExcludeKw = ["香港","HK","Hong Kong","HongKong","China","回国","Domestic","俄罗斯","RU","Russia"];
 
-// 家宽/住宅/原生 关键词（根据你节点命名自行增删）
-const homeBroadbandKw = [
-  "家宽","住宅","Residential","家庭",
-  "原生","原生IP","家宽IP",
-  "IEPL","IPLC","专线"
-];
+// AI IP 类型分层：家宽/住宅 > 原生/ISP > 其他（广播/机房/未标注）
+// 注意：IEPL/IPLC/专线 描述的是中转线路而非 IP 类型，不再算作家宽；
+// 节点名同时带"家宽/原生"字样的仍会归入对应层（根据你节点命名自行增删关键词）
+const residentialKw = ["家宽","住宅","Residential","家庭","家宽IP"];
+const nativeKw = ["原生","原生IP","ISP"];
 
-// 地区 AI 友好度排序（家宽永远最优先）
+// 地区 AI 友好度排序（同层内的次级排序，仅影响展示顺序，选路仍按延迟）
+// ★ 修复：单汉字"美""日""台""德"改为整词
 const aiPriorityOrder = [
-  ["美","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"],
-  ["日","JP","Japan","Tokyo","Osaka","东京","大阪"],
+  ["美国","US","United States","America","Los Angeles","San Jose","Seattle","Dallas","Chicago","New York","Silicon","凤凰城","圣何塞","洛杉矶","西雅图"],
+  ["日本","JP","Japan","Tokyo","Osaka","东京","大阪"],
   ["新加坡","SG","Singapore","狮城"],
-  ["台","TW","Taiwan","Taipei","新北","彰化"],
-  ["德","DE","Germany","Frankfurt","法兰克福"]
+  ["台湾","TW","Taiwan","Taipei","新北","彰化"],
+  ["德国","DE","Germany","Frankfurt","法兰克福"]
 ];
 const getAiRank = (name) => {
-  if (matchKeywords(name, homeBroadbandKw)) return -1;  // 家宽永远第一
   const idx = aiPriorityOrder.findIndex((kws) => matchKeywords(name, kws));
   return idx === -1 ? 99 : idx;
 };
+const byRegion = (arr) => [...arr].sort((a, b) => getAiRank(a) - getAiRank(b));
 
 const aiCandidateNodes = allNormal.filter((n) => !matchKeywords(n, aiExcludeKw));
-const sortedAiNodes = [...aiCandidateNodes].sort((a, b) => getAiRank(a) - getAiRank(b));
+// 兜底说明：全港/俄等极端订阅下无 AI 可用节点，回退全部节点只为保证有出口（AI 服务仍可能报地区不支持），属已知取舍
+const aiPool = aiCandidateNodes.length ? aiCandidateNodes : allNormal;
 
-// 家宽节点单独拆出来
-const homeAiNodes = sortedAiNodes.filter((n) => matchKeywords(n, homeBroadbandKw));
+// ★ 修复：改为累进式分层（tier1 ⊂ tier2 ⊂ tier3），让 fallback 降级链真正逐级下探
+// 家宽全挂 → 降级到 家宽+原生 → 再全挂 → 降级到全量可用节点
+const aiTier1 = byRegion(aiPool.filter((n) => matchKeywords(n, residentialKw)));
+const aiTier2 = byRegion(aiPool.filter((n) => matchKeywords(n, residentialKw) || matchKeywords(n, nativeKw)));
+const aiTier3 = byRegion(aiPool); // 兜底 = 全量可用
 
-const finalAiNodes = sortedAiNodes.length ? sortedAiNodes : allNormal;
-const finalHomeAiNodes = homeAiNodes.length ? homeAiNodes : finalAiNodes;
+// 分层隐藏测速组 + 故障转移降级链：家宽活着用家宽，全挂降级原生+家宽，再挂降级全量
+const aiTiers = [
+  { name: "🤖 AI-家宽", nodes: aiTier1 },
+  { name: "🤖 AI-原生", nodes: aiTier2 },
+  { name: "🤖 AI-全量", nodes: aiTier3 }
+].filter((t) => t.nodes.length); // 订阅里没有的层直接跳过
+// ★ 修复：expected-status 从 "200-399" 收紧为 "200-299"，避免 403/451 被误判为健康
+const aiTierGroups = aiTiers.map((t) =>
+  createTestGroup(t.name, "url-test", t.nodes, true, aiTestUrl, { "expected-status": "200-299", "max-failed-times": 3 }));
+const aiCascadeName = "🤖 AI 自动降级";
+const aiCascadeGroup = createTestGroup(aiCascadeName, "fallback", aiTiers.map((t) => t.name), true, aiTestUrl, { "expected-status": "200-299" });
 
   // ================= 3. 全局：低开销优先 =================
   config["mode"] = "rule";
@@ -184,7 +190,7 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
     "dns-hijack": ["any:53", "tcp://any:53"]
   });
 
-  // 地理库：多镜像 + 自动更新，避免单点失效导致国内流量误走代理
+  // 地理库：jsdelivr 单源 + 自动更新（如失效可换 testingcf.jsdelivr.net 等备用镜像）
   const geoxBase = "https:/" + "/fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/";
   config["geox-url"] = {
     geoip: geoxBase + "geoip.dat",
@@ -249,19 +255,16 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
 
   // ================= 5. 策略组 =================
   const aiSelectList = [
-  "🤖 AI 家宽自动",
-  "🤖 AI 家宽故障转移",
-  "🤖 AI 自动",
-  "🤖 AI 故障转移",
+  aiCascadeName,
   "👋 手动切换",
   "🔗 链式落地",
   ...activeRegionGroups,
   ...allNormal
-];
+  ];
   const appSelectList = ["♻️ 自动选择","👋 手动切换","🔗 链式落地", ...activeRegionGroups, ...allNormal, "DIRECT"];
 
+  // ★ 修复：移除孤儿 "DNS" url-test 组（无任何规则引用，纯死配置）
   config["proxy-groups"] = [
-    createTestGroup("DNS", "url-test", allNormal, true),
     createSelectGroup("🌍 总出口", ["♻️ 自动选择","🔯 故障转移","👋 手动切换","🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
     createSelectGroup("👋 手动切换", ["🔗 链式落地", ...allNormal]),
     createSelectGroup("🔗 链式落地", allRelay),
@@ -273,11 +276,9 @@ config["ip-version"] = "ipv4-first";      // v4 优先，失败再用 v6
     createSelectGroup("🎥 流媒体", appSelectList),
     createSelectGroup("✈️ Telegram", appSelectList),
     createSelectGroup("🐙 GitHub", appSelectList),
-    createTestGroup("🤖 AI 家宽自动",   "url-test", finalHomeAiNodes, false, aiTestUrl, { "expected-status": "200-399", "max-failed-times": 3 }),
-createTestGroup("🤖 AI 家宽故障转移", "fallback", finalHomeAiNodes, true,  aiTestUrl, { "expected-status": "200-399" }),
-createTestGroup("🤖 AI 自动",       "url-test", finalAiNodes,     true,  aiTestUrl, { "expected-status": "200-399", "max-failed-times": 3 }),
-createTestGroup("🤖 AI 故障转移",   "fallback", finalAiNodes,     true,  aiTestUrl, { "expected-status": "200-399" }),
-createSelectGroup("🤖 智能 AI", aiSelectList),
+    ...aiTierGroups,
+    aiCascadeGroup,
+    createSelectGroup("🤖 智能 AI", aiSelectList),
     createSelectGroup("🐟 漏网之鱼", ["🌍 总出口","♻️ 自动选择","🔯 故障转移","👋 手动切换","🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
     ...regionGroupObjects
   ];
@@ -339,16 +340,14 @@ createSelectGroup("🤖 智能 AI", aiSelectList),
     "DOMAIN-SUFFIX,groq.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,cohere.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,sora.com,🤖 智能 AI",
-    "DOMAIN-SUFFIX,auth0.openai.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,anthropicusercontent.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,notebooklm.google.com,🤖 智能 AI",
-    "DOMAIN-SUFFIX,api.githubcopilot.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,cursor.com,🤖 智能 AI",
     "DOMAIN-SUFFIX,cursor.sh,🤖 智能 AI",
     "DOMAIN-SUFFIX,codeium.com,🤖 智能 AI",
     "RULE-SET,AI,🤖 智能 AI",
     ...customProxyList.map((d) => "DOMAIN-SUFFIX," + d + ",🌍 总出口"),
-    
+
     "GEOSITE,twitter,🎥 流媒体",
     "DOMAIN-SUFFIX,x.com,🎥 流媒体",
     "DOMAIN-SUFFIX,twitter.com,🎥 流媒体",
