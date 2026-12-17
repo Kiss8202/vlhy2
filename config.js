@@ -196,7 +196,7 @@ if (!ec || ec.startsWith("0.0.0.0") || ec.startsWith(":")) {
 
   config["tun"] = Object.assign({}, config.tun, {
     enable: true,
-    stack: "mixed",                        // TCP 系统栈 + UDP gvisor，兼容性更好
+    stack: "mips",                        // TCP 系统栈 + UDP gvisor，兼容性更好
     mtu: 1500,                              // ★ 补上 MTU
     "auto-route": true,
     "auto-detect-interface": true,
