@@ -74,12 +74,13 @@ const makeUnique = (n) => {
 
   const allNormal = normalNodes.length ? normalNodes : ["DIRECT"];
   const allRelay  = relayNodes.length ? relayNodes : allNormal;
+  const hasRelay = relayNodes.length > 0;
 
   // ================= 2. 地区分组 =================
   const matchKeywords = (name, kws) => kws.some((k) => {
   const lower = k.toLowerCase();
-  const boundary = { us:"us(?:a)?", de:"de(?:u)?", hk:"hk", tw:"tw", jp:"jp", sg:"sg", ru:"ru(?:s)?", isp:"isp" }[lower];
-  if (boundary) return new RegExp("(^|[^a-z])" + boundary + "($|[^a-z])", "i").test(name);
+  const boundary = { us:"us(?:a)?", de:"de(?:u)?", hk:"hk", tw:"tw", jp:"jp", sg:"sg", ru:"ru(?:s)?", cn:"cn(?!2)", isp:"isp" }[lower];
+if (boundary) return new RegExp("(^|[^a-z])" + boundary + "($|[^a-z])", "i").test(name);
   return name.toLowerCase().includes(lower);
 });
   // 地区关键词统一用"整词"，避免单字 includes() 造成的跨组误命中（如"精美东京"含"美"误入美国组）
@@ -124,7 +125,7 @@ const makeUnique = (n) => {
   }
 
   // AI 排除：港/中/回国/俄 等不受支持地区（整词，避免单字误匹配）
-const aiExcludeKw = ["香港","HK","Hong Kong","HongKong","China","回国","Domestic","俄罗斯","RU","Russia"];
+const aiExcludeKw = ["香港","HK","Hong Kong","HongKong","China","CN","回国","Domestic","俄罗斯","RU","Russia"];
 
 // AI IP 类型分层：家宽/住宅 > 原生/ISP > 其他（广播/机房/未标注）
 const residentialKw = ["家宽","住宅","Residential","家庭","家宽IP"];
@@ -144,7 +145,13 @@ const getAiRank = (name) => {
 };
 const byRegion = (arr) => [...arr].sort((a, b) => getAiRank(a) - getAiRank(b));
 
-const aiCandidateNodes = allNormal.filter((n) => !matchKeywords(n, aiExcludeKw));
+// ★ 台湾豁免：含 台湾/TW/Taiwan 的节点不因 "CN"/"China" 被误排除
+// （防止机场写 "中国台湾" 之类命名把可用 AI 节点误杀）
+const taiwanKw = ["台湾","TW","Taiwan","Taipei"];
+const aiCandidateNodes = allNormal.filter((n) => {
+  if (matchKeywords(n, taiwanKw)) return true;
+  return !matchKeywords(n, aiExcludeKw);
+});
 // 兜底说明：全港/俄等极端订阅下无 AI 可用节点，回退全部节点只为保证有出口（AI 服务仍可能报地区不支持），属已知取舍
 const aiPool = aiCandidateNodes.length ? aiCandidateNodes : allNormal;
 
@@ -163,9 +170,9 @@ const aiTiers = [
 ].filter((t) => t.nodes.length); // 订阅里没有的层直接跳过
 // expected-status 收紧为 200-299：OpenAI 对受限地区常见 403/451，3xx/4xx 一律判失败
 const aiTierGroups = aiTiers.map((t) =>
-  createTestGroup(t.name, "url-test", t.nodes, true, aiTestUrl, { "expected-status": "200-299", "max-failed-times": 3 }));
+  createTestGroup(t.name, "url-test", t.nodes, true, aiTestUrl, { "expected-status": "200-299", "max-failed-times": 5 }));
 const aiCascadeName = "🤖 AI 自动降级";
-const aiCascadeGroup = createTestGroup(aiCascadeName, "fallback", aiTiers.map((t) => t.name), true, aiTestUrl, { "expected-status": "200-299" });
+const aiCascadeGroup = createTestGroup(aiCascadeName, "fallback", aiTiers.map((t) => t.name), true, aiTestUrl, { "expected-status": "200-299", "max-failed-times": 5 });
 
   // ================= 3. 全局：低开销优先 =================
   config["mode"] = "rule";
@@ -226,16 +233,17 @@ if (!ec || ec.startsWith("0.0.0.0") || ec.startsWith(":")) {
   };
 
   // ================= 4. DNS =================
-  // 说明：DoH URL 末尾的 "#DNS" 只是注释标签（Clash/Mihomo 解析时丢弃 # 之后的内容），
-  // 并不是对名为 "DNS" 的策略组做引用。下方 proxy-groups 里保留的 "DNS" url-test 组
-  // 仅作人工选路/对照用，删掉它也不会让核心因 "proxy group DNS not found" 报错；
-  // 这里保留它，让注释标签与组名对应、语义更清晰。
+  // 说明：DoH URL 末尾的 "#DNS" 是 Mihomo 的真实语法，表示这个 DoH 查询
+// 通过名为 "DNS" 的策略组发起（不是注释）。下方 proxy-groups 里
+// createTestGroup("DNS", ...) 这个隐藏组正在被 DoH 真正引用，**不能删**，
+// 删了会报 "proxy [DNS] not found" 或回退到 DIRECT，污染防护失效。
   const dnsGoogle = h + "8.8.8.8" + "/dns-query#DNS";
   const dnsCloudflare = h + "1.1.1.1" + "/dns-query#DNS";
   const cnDns = ["223.5.5.5", "119.29.29.29"];
   const dohDns = [
   "https://223.5.5.5/dns-query",
-  "https://1.12.12.12/dns-query"
+  "https://1.12.12.12/dns-query",
+  "223.5.5.5"
 ];
   config["dns"] = {
   enable: true,
@@ -258,34 +266,42 @@ if (!ec || ec.startsWith("0.0.0.0") || ec.startsWith(":")) {
     "direct-nameserver-follow-policy": true,
     nameserver: [dnsGoogle, dnsCloudflare],
     "nameserver-policy": {
-      "geosite:private": cnDns,
-      "geosite:cn": cnDns,
-      ...Object.fromEntries(customDirectList.map((d) => ["+." + d, cnDns])),
-      "+.googleapis.com": [dnsGoogle, dnsCloudflare],
-      "+.gstatic.com": [dnsGoogle, dnsCloudflare],
-      "geosite:geolocation-!cn": [dnsGoogle, dnsCloudflare]
-    }
+  "geosite:private": cnDns,
+  "geosite:cn": cnDns,
+  ...Object.fromEntries(customDirectList.map((d) => ["+." + d, cnDns])),
+  "+.googleapis.com": [dnsGoogle, dnsCloudflare],
+  "+.gstatic.com": [dnsGoogle, dnsCloudflare]
+}
   };
 
-  // ================= 5. 策略组 =================
+    // ================= 5. 策略组 =================
   const aiRegionGroups = activeRegionGroups.filter((g) => !g.includes("香港"));
+  const relayEntry = hasRelay ? ["🔗 链式落地"] : [];
   const aiSelectList = [
   aiCascadeName,
   "👋 手动切换",
-  "🔗 链式落地",
+  ...relayEntry,
   ...aiRegionGroups,
-  ...allNormal
+  ...(aiCandidateNodes.length ? aiCandidateNodes : allNormal)
 ];
-  const appSelectList = ["♻️ 自动选择","👋 手动切换","🔗 链式落地", ...activeRegionGroups, ...allNormal, "DIRECT"];
+  const appSelectList = [
+  "♻️ 自动选择","👋 手动切换", ...relayEntry,
+  ...activeRegionGroups, ...allNormal, "DIRECT"
+];
+
+// ★ 仅在订阅里确实有链式节点时才创建链式相关组，避免无链式时面板出现空壳组
+  const relayGroups = hasRelay ? [
+  createSelectGroup("🔗 链式落地", allRelay),
+  createSelectGroup("🚀 链式前置", ["♻️ 自动选择", ...activeRegionGroups, ...normalNodes, "DIRECT"])
+] : [];
 
   config["proxy-groups"] = [
-    createTestGroup("DNS", "url-test", allNormal, true),
-    createSelectGroup("🌍 总出口", ["♻️ 自动选择","🔯 故障转移","👋 手动切换","🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
-    createSelectGroup("👋 手动切换", ["🔗 链式落地", ...allNormal]),
-    createSelectGroup("🔗 链式落地", allRelay),
-    createSelectGroup("🚀 链式前置", ["♻️ 自动选择", ...activeRegionGroups, ...normalNodes, "DIRECT"]),
-    createTestGroup("♻️ 自动选择", "url-test", allNormal, false),
-    createTestGroup("🔯 故障转移", "fallback", allNormal, false),
+  createTestGroup("DNS", "url-test", allNormal, true),
+  createSelectGroup("🌍 总出口", ["♻️ 自动选择","🔯 故障转移","👋 手动切换", ...relayEntry, ...activeRegionGroups, "DIRECT"]),
+  createSelectGroup("👋 手动切换", [...relayEntry, ...allNormal]),
+  ...relayGroups,
+  createTestGroup("♻️ 自动选择", "url-test", allNormal, false),
+  createTestGroup("🔯 故障转移", "fallback", allNormal, false),
     // ★ 默认 DIRECT：避免广告 SDK 被拒后无限重试导致红果/番茄卡死
     createSelectGroup("🎬 视频广告", ["DIRECT", "REJECT"]),
     createSelectGroup("🎥 流媒体", appSelectList),
@@ -294,7 +310,7 @@ if (!ec || ec.startsWith("0.0.0.0") || ec.startsWith(":")) {
     ...aiTierGroups,
     aiCascadeGroup,
     createSelectGroup("🤖 智能 AI", aiSelectList),
-    createSelectGroup("🐟 漏网之鱼", ["🌍 总出口","♻️ 自动选择","🔯 故障转移","👋 手动切换","🔗 链式落地", ...activeRegionGroups, "DIRECT"]),
+    createSelectGroup("🐟 漏网之鱼", ["🌍 总出口","♻️ 自动选择","🔯 故障转移","👋 手动切换", ...relayEntry, ...activeRegionGroups, "DIRECT"]),
     ...regionGroupObjects
   ];
 
@@ -327,8 +343,11 @@ if (!ec || ec.startsWith("0.0.0.0") || ec.startsWith(":")) {
 
   ...customDirectList.map((d) => "DOMAIN-SUFFIX," + d + ",DIRECT"),
   ...customProxyList.map((d) => "DOMAIN-SUFFIX," + d + ",🌍 总出口"),
-  
-  // ★★★ 方案 B：国内域名直连提前，抖音/网易/微博等不再被 STREAM 截胡 ★★★
+// ★ 国内广告域名也被 ADS 组吃走（默认 DIRECT），避免落到 GEOSITE,cn → DIRECT
+//   语义一样但组归属更清晰，便于后续切 REJECT 时排查
+  "RULE-SET,ADS,🎬 视频广告",
+// ★★★ 方案 B：国内域名直连提前，抖音/网易/微博等不再被 STREAM 截胡 ★★★
+
   "GEOSITE,cn,DIRECT",
   "DOMAIN-SUFFIX,cn,DIRECT",
   "RULE-SET,CN_IP,DIRECT,no-resolve",
@@ -369,7 +388,6 @@ if (!ec || ec.startsWith("0.0.0.0") || ec.startsWith(":")) {
   "RULE-SET,AI,🤖 智能 AI",
 
   "GEOSITE,twitter,🎥 流媒体",
-  "RULE-SET,ADS,🎬 视频广告",
   "DOMAIN-SUFFIX,x.com,🎥 流媒体",
   "DOMAIN-SUFFIX,twitter.com,🎥 流媒体",
   "DOMAIN-SUFFIX,t.co,🎥 流媒体",
