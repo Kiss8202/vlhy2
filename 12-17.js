@@ -1,5 +1,5 @@
 const main = (config, profileName) => {
-  // ================= 0. 快捷自定义区白名单直连，黑名单中转 =================
+  // ================= 0. 快捷自定义区：自定义直连 / 自定义代理 =================
 const customDirectList = [
   // 国内常用服务兜底直连（规则集漏网时用）
   "deepseek.com",
@@ -265,10 +265,11 @@ if (!ec || ec.startsWith("0.0.0.0") || ec.startsWith(":")) {
     "direct-nameserver": cnDns,
     "direct-nameserver-follow-policy": true,
     nameserver: [dnsGoogle, dnsCloudflare],
-    "nameserver-policy": {
+        "nameserver-policy": {
   "geosite:private": cnDns,
   "geosite:cn": cnDns,
   ...Object.fromEntries(customDirectList.map((d) => ["+." + d, cnDns])),
+  ...Object.fromEntries(customProxyList.map((d) => ["+." + d, [dnsGoogle, dnsCloudflare]])),
   "+.googleapis.com": [dnsGoogle, dnsCloudflare],
   "+.gstatic.com": [dnsGoogle, dnsCloudflare]
 }
