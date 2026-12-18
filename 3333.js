@@ -1,5 +1,3 @@
-// Mihomo 覆写脚本（修复版）
-// 版本：v3 修复链式依赖与性能优化
 // 修改摘要：保留被 dialer-proxy 或规则引用的旧组，清理其他无用订阅组；
 // 保留节点原名和原有 UDP；启用 tcp-concurrent=true、sniffer.parse-pure-ip=false；
 // 测速 interval=300；使用域名形式 DoH；修复旧规则引用。
