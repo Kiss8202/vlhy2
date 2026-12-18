@@ -1,6 +1,3 @@
-// Mihomo / Clash Meta 覆写脚本（修复版）
-// 适用：Clash Verge 等支持 main(config, profileName) 覆写入口的客户端
-// 修复内容见文件末尾注释
 const main = (config, profileName) => {
   // ================= 0. 快捷自定义区：自定义直连 / 自定义代理 =================
   const customDirectList = [
@@ -230,7 +227,7 @@ const main = (config, profileName) => {
   config["profile"] = Object.assign({}, config.profile, { "store-selected": true, "store-fake-ip": true });
   // 修复：stack 用 mixed 保证新旧内核兼容；确认内核较新（支持自研 mips 栈）可自行改回 mips
   config["tun"] = Object.assign({}, config.tun, {
-    enable: true, stack: "mixed", mtu: 1500,
+    enable: true, stack: "mips", mtu: 1500,
     "auto-route": true, "auto-detect-interface": true, "strict-route": true,
     "dns-hijack": ["any:53", "tcp://any:53"]
   });
