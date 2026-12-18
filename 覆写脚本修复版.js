@@ -325,6 +325,19 @@ const main = (config, profileName) => {
 
   // ================= 10. 规则 =================
   config["rules"] = [
+    "DST-PORT,3478,REJECT",
+    "DST-PORT,5349,REJECT",
+    "DST-PORT,19302-19309,REJECT",
+    // 域名拦截(冗余保险,覆盖 Google/Cloudflare/腾讯/小米常用 STUN)
+    "DOMAIN-SUFFIX,stun.l.google.com,REJECT",
+    "DOMAIN-SUFFIX,stun1.l.google.com,REJECT",
+    "DOMAIN-SUFFIX,stun2.l.google.com,REJECT",
+    "DOMAIN-SUFFIX,stun3.l.google.com,REJECT",
+    "DOMAIN-SUFFIX,stun4.l.google.com,REJECT",
+    "DOMAIN-SUFFIX,stun.cloudflare.com,REJECT",
+    "DOMAIN-SUFFIX,stun.qq.com,REJECT",
+    "DOMAIN-SUFFIX,stun.miwifi.com,REJECT",
+
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
@@ -410,16 +423,3 @@ const main = (config, profileName) => {
   ];
   return config;
 };
-
-// ================= 修复清单（相对原版） =================
-// 1. 地区整词匹配支持 HKG/TWN/JPN/SGP/USA/DEU/RUS 三字母代码，AI 排除不再被绕过
-// 2. 信息节点过滤改为"无歧义词子串 + 歧义词开头/冒号"两级判定，不再误杀"以下线路…"等正常节点
-// 3. 节点改名去重时预占全部策略组名与内置策略名，杜绝节点与组撞名
-// 4. 订阅自带 dialer-proxy 的节点保留原链式指向（改名后重映射），缺失/成环才回退统一前置组
-// 5. CN2 / CN-2 / CN 2 统一豁免，口径一致
-// 6. tun.stack 改为 mixed（新旧内核通用；新内核可改回 mips）
-// 7. 所有测速组显式 expected-status: 200-299，消除 DNS 组（200 端点）在不同内核默认值下的判活歧义
-// 8. 空订阅/全被过滤时，纯内置策略的测速组自动降级为 select，避免内核报错
-// 9. external-controller 公网监听识别补上 [::] / :: 写法
-// 10. "🎬 视频广告"默认 REJECT，广告拦截开箱即用
-// 11. 去掉无意义的字符串拆段混淆；美国关键词表单一来源；正则预编译缓存；移除死代码
