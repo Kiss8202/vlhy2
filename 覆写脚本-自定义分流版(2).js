@@ -262,7 +262,7 @@ const main = (config, profileName) => {
   const dnsCloudflare = "https://1.1.1.1/dns-query#DNS";
   const cnDns = ["223.5.5.5", "119.29.29.29"];
   const dohDns = ["https://dns.alidns.com/dns-query", "https://doh.pub/dns-query", "223.5.5.5"];
-  const dnsTestUrl = "http://1.1.1.1/cdn-cgi/trace"; // 返回 200，测速组已显式 expected-status 200-299
+  const dnsTestUrl = "https://1.1.1.1/cdn-cgi/trace"; // 返回 200，测速组已显式 expected-status 200-299
   config["dns"] = {
     enable: true, ipv6: true,
     "enhanced-mode": "fake-ip", "fake-ip-range": "198.18.0.1/16",
