@@ -30,7 +30,9 @@ const main = (config, profileName) => {
   // AI 子域名（如 gemini.google.com）仍先走「🤖 智能 AI」，其余子域名统一走自定义分流。
   // 注意：不要加已有专属组的域名（如 github.com、youtube.com），否则会抢在专属组之前命中。
   const customRouteList = [
-    "google.com"
+    "google.com",
+    "gstatic.com",
+    "googleusercontent.com",
   ];
 
   // ================= 1. 地区定义（唯一定义处，AI 排序复用，避免两处维护） =================
