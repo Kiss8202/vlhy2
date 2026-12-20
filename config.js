@@ -22,12 +22,23 @@ const main = (config, profileName) => {
     "baidu.com", "bdstatic.com"
   ];
   const customProxyList = [];
-  // 注意：不要加已有专属组的域名（如 github.com、youtube.com），否则会抢在专属组之前命中。
+  // 自定义分流 注意：不要加已有专属组的域名（如 github.com、youtube.com），否则会抢在专属组之前命中。
   const customRouteList = [
     "google.com",
     "gstatic.com",
     "googleusercontent.com",
     ];
+
+  // 自定义直连：加进来的域名（含全部子域名）走「🎯 自定义直连」组，默认 DIRECT。
+  // 与 customRouteList 互不干扰：两个组各自独立切换。
+  // 适合"想直连、但不想进 customDirectList 影响 DNS/嗅探配置"的域名；
+  // 需要临时走代理时，在客户端把「🎯 自定义直连」组切到 总出口/自动选择 即可。
+  // DNS 说明：直连解析现已默认走加密国内 DoH（防明文泄露）。加国内域名开箱即用；
+  // 加"国外域名但要直连"时，仍需在 nameserver-policy 手动补 [dnsGoogle, dnsCloudflare] 防污染。
+  const customRouteDirectList = [
+    // 以后需要时加，例如：
+    // "example-cn-media.com",
+  ];
 
   // ================= 1. 地区定义（唯一定义处，AI 排序复用，避免两处维护） =================
   const regions = [
@@ -42,7 +53,7 @@ const main = (config, profileName) => {
   // 固定策略组名 + 内置策略：预先占位，防止节点改名后与组名撞名
   const builtinPolicies = ["DIRECT", "REJECT", "PASS"];
   const fixedGroupNames = [
-    "DNS", "🌍 总出口", "🎯 自定义分流", "👋 手动切换", "🔗 链式落地", "🚀 链式前置",
+    "DNS", "🌍 总出口", "🎯 自定义分流", "🎯 自定义直连", "👋 手动切换", "🔗 链式落地", "🚀 链式前置",
     "♻️ 自动选择", "🔯 故障转移", "🎬 视频广告", "🎥 流媒体", "✈️ Telegram", "🐙 GitHub",
     "🤖 AI-家宽", "🤖 AI-原生", "🤖 AI-其他", "🤖 AI 自动降级", "🤖 智能 AI", "🐟 漏网之鱼",
     "🌐 其他地区", "⚡️ 🌐 其他 - 自动测速"
@@ -140,6 +151,9 @@ const main = (config, profileName) => {
 
   const allNormal = normalNodes.length ? normalNodes : ["DIRECT"];
   const hasRelay = relayNodes.length > 0;
+  // UDP 系节点检测：Hysteria/Hysteria2/TUIC 服务器监听 UDP（常见 UDP 443），
+  // 订阅里存在这类节点时自动跳过 QUIC 拦截规则，避免断节点
+  const hasUdpNodes = validProxies.some((p) => ["hysteria", "hysteria2", "tuic"].includes(String(p.type || "").toLowerCase()));
 
   // ================= 4. 地区分组 =================
   const generalTestUrl = "http://www.gstatic.com/generate_204";
@@ -235,6 +249,7 @@ const main = (config, profileName) => {
     enable: true, stack: "mips", mtu: 1500,
     "auto-route": true, "auto-detect-interface": true, "strict-route": true,
     "dns-hijack": ["any:53", "tcp://any:53"],
+    // 功能优先：完全锥形 NAT，游戏联机/语音/P2P 打洞友好（个人使用场景的真实需求）
     "endpoint-independent-nat": true,
     "inet6-address": "fdfe:dcba:9876::1/126",
     "route-address": [
@@ -252,6 +267,8 @@ const main = (config, profileName) => {
   config["geo-update-interval"] = 168;
   config["sniffer"] = {
     enable: true, "force-dns-mapping": false, "parse-pure-ip": true, "override-destination": false,
+    // 功能优先：HTTP 嗅探按 Host 改写目标（true），让 80 端口流量也能按域名命中直连/分流规则；
+    // 代价是理论上可被伪造 Host 绕过域名规则，个人上网场景接受该取舍
     sniff: { TLS: { ports: [443, 8443] }, HTTP: { ports: [80, "8080-8880"], "override-destination": true } },
     "skip-domain": ["+.push.apple.com", "+.mijia.iot.mi.com", ...customDirectList.map((d) => "+." + d)],
     "skip-dst-address": [                     // ★ 内网跳过嗅探
@@ -265,12 +282,14 @@ const main = (config, profileName) => {
   };
 
   // ================= 7. DNS =================
-  // DoH 末尾 "#DNS" 表示通过下方隐藏策略组 "DNS" 发起查询，不可删除该组
+  // DoH 末尾 "#DNS" 表示通过下方策略组 "DNS" 发起查询，不可删除该组
   const dnsGoogle = "https://8.8.8.8/dns-query#DNS";
   const dnsCloudflare = "https://1.1.1.1/dns-query#DNS";
-  const cnDns = ["223.5.5.5", "119.29.29.29"];
+  const cnDns = ["223.5.5.5", "119.29.29.29"]; // 明文 IP：仅用于 bootstrap（解析 DoH 域名本身），必须是 IP
+  // 安全修复：国内域名解析改用国内 DoH（加密），运营商看不到查询内容、无法劫持明文 53
+  // 末尾 IP 形式 DoH 兜底：阿里 DoH 证书含 IP SAN，bootstrap 双挂时仍可加密解析
+  const cnDoh = ["https://dns.alidns.com/dns-query", "https://doh.pub/dns-query", "https://223.5.5.5/dns-query"];
   const dohDns = ["https://dns.alidns.com/dns-query", "https://doh.pub/dns-query", "223.5.5.5"];
-  const dnsTestUrl = "https://1.1.1.1/cdn-cgi/trace"; // 返回 200，测速组已显式 expected-status 200-299
   config["dns"] = {
     enable: true, ipv6: true,
     "prefer-h3": false,
@@ -284,16 +303,25 @@ const main = (config, profileName) => {
     "use-hosts": true, "use-system-hosts": true, "respect-rules": true,
     "default-nameserver": cnDns,
     "proxy-server-nameserver": dohDns,
-    "direct-nameserver": cnDns,
+    // 安全修复：直连出口解析也用加密 DoH，不再有明文查询；
+    // follow-policy 保持 true：命中下方 policy 的域名优先按 policy 解析
+    "direct-nameserver": cnDoh,
     "direct-nameserver-follow-policy": true,
     nameserver: [dnsGoogle, dnsCloudflare],
     "nameserver-policy": {
-      "geosite:private": cnDns,
-      "geosite:cn": cnDns,
-      ...Object.fromEntries(customDirectList.map((d) => ["+." + d, cnDns])),
+      "geosite:private": cnDoh,
+      "geosite:cn": cnDoh,
+      ...Object.fromEntries(customDirectList.map((d) => ["+." + d, cnDoh])),
       ...Object.fromEntries(customProxyList.map((d) => ["+." + d, [dnsGoogle, dnsCloudflare]])),
+      // 安全修复：自定义分流域名固定走境外 DoH（经代理、加密）——
+      // 即使把「🎯 自定义分流」组切到 DIRECT，解析也不会落到国内 DNS（防泄露/防污染）
+      ...Object.fromEntries(customRouteList.map((d) => ["+." + d, [dnsGoogle, dnsCloudflare]])),
       "+.googleapis.com": [dnsGoogle, dnsCloudflare],
-      "+.gstatic.com": [dnsGoogle, dnsCloudflare]
+      "+.gstatic.com": [dnsGoogle, dnsCloudflare],
+      // "+.netflix.com": ["5.5.5.5#🌍 总出口"],
+      // "+.nflxvideo.net": ["5.5.5.5#🌍 总出口"],
+      // "+.nflximg.net": ["5.5.5.5#🌍 总出口"],
+      // "+.nflxext.com": ["5.5.5.5#🌍 总出口"],
     }
   };
 
@@ -310,14 +338,19 @@ const main = (config, profileName) => {
     createSelectGroup("🚀 链式前置", ["♻️ 自动选择", ...activeRegionGroups, ...normalNodes, "DIRECT"])
   ] : [];
   config["proxy-groups"] = [
-    createTestGroup("DNS", "url-test", allNormal, true, dnsTestUrl),
+    // 安全修复：DNS 组由隐藏 url-test 改为可见 select，默认跟随自动选择；
+    // 手动把总出口切到某地区时，可把 DNS 组也切到同一地区，保证 DNS 出口与浏览出口一致
+    createSelectGroup("DNS", ["♻️ 自动选择", "🔯 故障转移", ...activeRegionGroups, ...allNormal]),
     createSelectGroup("🌍 总出口", ["♻️ 自动选择", "🔯 故障转移", "👋 手动切换", ...relayEntry, ...activeRegionGroups, "DIRECT"]),
+    createSelectGroup("👋 手动切换", [...relayEntry, ...allNormal]),
+    ...relayGroups,
     // 自定义分流组：默认跟随总出口，可手动切成 自动/故障转移/手动/链式落地/地区/单个节点/直连
     ...(customRouteList.length ? [
       createSelectGroup("🎯 自定义分流", ["🌍 总出口", "♻️ 自动选择", "🔯 故障转移", "👋 手动切换", ...relayEntry, ...activeRegionGroups, ...allNormal, "DIRECT"])
     ] : []),
-    createSelectGroup("👋 手动切换", [...relayEntry, ...allNormal]),
-    ...relayGroups,
+    // 自定义直连组：常驻显示，默认 DIRECT；列表为空时不接管任何流量。
+    // 需要临时走代理时可切到 总出口 / 自动选择，与「🎯 自定义分流」组互不影响。
+    createSelectGroup("🎯 自定义直连", ["DIRECT", "🌍 总出口", "♻️ 自动选择"]),
     createTestGroup("♻️ 自动选择", "url-test", allNormal, false),
     createTestGroup("🔯 故障转移", "fallback", allNormal, false),
     // 修复：默认 REJECT，广告拦截开箱即用；想放行广告可手动切 DIRECT
@@ -349,16 +382,23 @@ const main = (config, profileName) => {
 
   // ================= 10. 规则 =================
   config["rules"] = [
-    "DST-PORT,3478,REJECT",
-    "DST-PORT,5349,REJECT",
-    "DST-PORT,19302-19309,REJECT",
-    // 域名拦截(冗余保险,覆盖 Google/Cloudflare/腾讯/小米常用 STUN)
-    "DOMAIN-SUFFIX,stun.l.google.com,REJECT",
-    "DOMAIN-SUFFIX,stun1.l.google.com,REJECT",
-    "DOMAIN-SUFFIX,stun2.l.google.com,REJECT",
-    "DOMAIN-SUFFIX,stun3.l.google.com,REJECT",
-    "DOMAIN-SUFFIX,stun4.l.google.com,REJECT",
-    "DOMAIN-SUFFIX,stun.cloudflare.com,REJECT",
+    // 安全修复：DoT（853）一并拦截，防止应用自带 DoT 直连绕过本地 DNS
+    "DST-PORT,853,REJECT-DROP",
+    // QUIC（UDP 443）拦截：仅当订阅全是 TCP 系节点时启用，强制回落 TCP/TLS、分流指纹统一；
+    // 订阅含 Hysteria/Hysteria2/TUIC（UDP 系）节点时自动跳过，防止断节点。
+    // 不想要 QUIC 拦截时直接删除下面这一行即可
+    ...(hasUdpNodes ? [] : ["AND,((NETWORK,udp),(DST-PORT,443)),REJECT-DROP"]),
+    // WebRTC：STUN 端口静默丢弃（REJECT-DROP 不回 ICMP/RST，探测方更难感知代理存在）
+    "DST-PORT,3478,REJECT-DROP",
+    "DST-PORT,5349,REJECT-DROP",
+    "DST-PORT,19302-19309,REJECT-DROP",
+    // 域名拦截(冗余保险,覆盖 Google/Cloudflare 常用 STUN)
+    "DOMAIN-SUFFIX,stun.l.google.com,REJECT-DROP",
+    "DOMAIN-SUFFIX,stun1.l.google.com,REJECT-DROP",
+    "DOMAIN-SUFFIX,stun2.l.google.com,REJECT-DROP",
+    "DOMAIN-SUFFIX,stun3.l.google.com,REJECT-DROP",
+    "DOMAIN-SUFFIX,stun4.l.google.com,REJECT-DROP",
+    "DOMAIN-SUFFIX,stun.cloudflare.com,REJECT-DROP",
 
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -416,6 +456,8 @@ const main = (config, profileName) => {
     // 自定义分流：放在 AI 规则之后、流媒体/Telegram/GitHub 之前。
     // AI 子域名（gemini/aistudio/notebooklm 等）先被 AI 规则命中，仍走智能 AI；
     // google.com 其余全家（搜索/登录/Gmail/Drive）统一走「🎯 自定义分流」，出口 IP 一致。
+    // 自定义直连：放在自定义分流之前，同一域名两边都写时直连优先
+    ...customRouteDirectList.map((d) => "DOMAIN-SUFFIX," + d + ",🎯 自定义直连"),
     ...customRouteList.map((d) => "DOMAIN-SUFFIX," + d + ",🎯 自定义分流"),
     "GEOSITE,twitter,🎥 流媒体",
     "DOMAIN-SUFFIX,x.com,🎥 流媒体",
