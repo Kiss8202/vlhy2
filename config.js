@@ -22,12 +22,6 @@ const main = (config, profileName) => {
     "baidu.com", "bdstatic.com"
   ];
   const customProxyList = [];
-
-  // 自定义分流：加进来的域名（含全部子域名）统一走「🎯 自定义分流」策略组，
-  // 在客户端里对该组手动选：自动测速 / 故障转移 / 手动切换 / 链式落地 / 地区组 / 具体节点 / 直连。
-  // 以后想单独分流某个网站，只需往这里加一行域名即可。
-  // 规则位置：AI 规则之后、流媒体/Telegram/GitHub 之前。
-  // AI 子域名（如 gemini.google.com）仍先走「🤖 智能 AI」，其余子域名统一走自定义分流。
   // 注意：不要加已有专属组的域名（如 github.com、youtube.com），否则会抢在专属组之前命中。
   const customRouteList = [
     "google.com",
@@ -241,7 +235,11 @@ const main = (config, profileName) => {
     enable: true, stack: "mips", mtu: 1500,
     "auto-route": true, "auto-detect-interface": true, "strict-route": true,
     "dns-hijack": ["any:53", "tcp://any:53"],
-    "endpoint-independent-nat": true
+    "endpoint-independent-nat": true,
+    "inet6-address": "fdfe:dcba:9876::1/126",
+    "route-address": [
+    "::/1", "8000::/1"
+  ],
   });
   const geoxBase = "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/";
   config["geox-url"] = {
@@ -259,7 +257,10 @@ const main = (config, profileName) => {
     "skip-dst-address": [                     // ★ 内网跳过嗅探
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
     "169.254.0.0/16", "100.64.0.0/10",
-    "::1/128", "fc00::/7", "fe80::/10"
+    "0.0.0.0/8",
+    "224.0.0.0/4",
+    "::1/128", "fc00::/7", "fe80::/10",
+    "ff00::/8"
   ]
   };
 
@@ -364,6 +365,7 @@ const main = (config, profileName) => {
     "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
     "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
     "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
     "IP-CIDR6,::1/128,DIRECT,no-resolve",
     "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
     "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
