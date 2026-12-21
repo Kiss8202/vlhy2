@@ -90,6 +90,7 @@ sing-box inbound 配置：
   sysctl net.ipv6.bindv6only
   ss -tlnp | grep ':22 '
   看到 sshd 在 [::]:22、sing-box 在 0.0.0.0:22 就对了。
+
 回滚：
   cp -a $BACKUP /etc/ssh/sshd_config
   rm /etc/sysctl.d/99-bindv6only.conf
