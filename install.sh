@@ -1,7 +1,6 @@
 #!/bin/bash
 
 # ============================================================================
-# Sing-Box 多协议管理脚本（修复版 v3 · 审计修复：增量配置/先校验后落盘/端口检测/中转JSON/IPv6校验等）
 # 支持: VLESS+Reality / VLESS+TLS(ws/grpc/httpupgrade+CDN) / Hysteria2 /
 #       AnyTLS / SOCKS5 落地，多节点共存、中转分流、双栈
 # 安全优先：本地化、输入校验、安全权限、无 pipe-to-bash、原子写配置
@@ -96,7 +95,7 @@ error()   { echo -e "${RED}[ERROR]${NC} $1"; }
 success() { echo -e "${GREEN}[OK]${NC} $1"; }
 print_header() {
     echo -e "${MAGENTA}${BOLD}================================================${NC}"
-    echo -e "${CYAN}${BOLD}        Sing-Box 多协议管理脚本（修复版）        ${NC}"
+    echo -e "${CYAN}${BOLD}        Sing-Box 多协议管理脚本        ${NC}"
     echo -e "${MAGENTA}${BOLD}================================================${NC}"
 }
 pause() { read -n 1 -s -r -p "${1:-按任意键继续...}" || true; echo; }
