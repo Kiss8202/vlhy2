@@ -71,7 +71,7 @@ cat <<EOF
 ✅ 完成。拓扑现在变成：
 
   外部 v6:22     → sshd        （IPv6:22）
-  外部 v4:20052  → 内部 IPv4:22 → sing-box
+  外部 v4:端口  → 内部 IPv4:22 → sing-box
 
 sing-box inbound 配置：
   "listen": "0.0.0.0",
@@ -84,8 +84,12 @@ sing-box inbound 配置：
 
 验证：
   ssh -6 -p 22 root@<v6地址>          # 应正常
-  (启动 sing-box 后) 用 v4:20052 测试节点
+  (启动 sing-box 后) 用 v4:端口 测试节点
 
+验证端口:
+  sysctl net.ipv6.bindv6only
+  ss -tlnp | grep ':22 '
+  看到 sshd 在 [::]:22、sing-box 在 0.0.0.0:22 就对了。
 回滚：
   cp -a $BACKUP /etc/ssh/sshd_config
   rm /etc/sysctl.d/99-bindv6only.conf
