@@ -3,30 +3,65 @@ set -euo pipefail
 
 # ============================================================
 # NAT VPS 一键初始化：sshd 换端口 + v6 端口重定向到 sing-box
-#
-# 用法：
-#   bash init.sh                      # 默认 MAP_PORT=20052, SSH_PORT=2222
-#   MAP_PORT=20057 bash init.sh       # 指定外部映射端口
-#   SSH_PORT=2200 bash init.sh        # 指定 sshd 端口
-#   KEEP_FW=1 bash init.sh            # 保留防火墙（不卸载 ufw/firewalld）
-#   FORCE=1 bash init.sh              # 强制在 v4 会话中运行（不推荐）
+# 运行后会交互询问 MAP_PORT / SSH_PORT / NODE_PORT
+# 也可用环境变量预填（传了就不问）：
+#   MAP_PORT=20057 SSH_PORT=2200 bash init.sh
 # ============================================================
-
-MAP_PORT="${MAP_PORT:-20052}"   # 商家映射的外部 v4 端口，v6 也复用这个端口
-SSH_PORT="${SSH_PORT:-2222}"    # sshd 新端口（内部）
-NODE_PORT="${NODE_PORT:-22}"    # sing-box 内部监听端口（须与商家 NAT 目标一致）
 
 RED='\033[0;31m'; GRN='\033[0;32m'; YLW='\033[1;33m'; NC='\033[0m'
 log(){  echo -e "${GRN}[+] $*${NC}"; }
 warn(){ echo -e "${YLW}[!] $*${NC}"; }
 die(){  echo -e "${RED}[✗] $*${NC}" >&2; exit 1; }
 
+# ---------- 交互收集端口 ----------
+ask() {
+  # $1=提示 $2=默认值 $3=变量名
+  local prompt="$1" def="$2" __var="$3" input
+  while true; do
+    read -r -p "${prompt} [默认 ${def}]: " input || input=""
+    input="${input:-$def}"
+    if [[ "$input" =~ ^[0-9]+$ ]] && (( input >= 1 && input <= 65535 )); then
+      printf -v "$__var" '%s' "$input"
+      return 0
+    fi
+    warn "端口必须是 1-65535 的数字，请重新输入"
+  done
+}
+
+echo "============================================================"
+echo " NAT VPS 初始化"
+echo "============================================================"
+
+# 只有环境变量未设置时才交互询问
+if [[ -z "${MAP_PORT:-}" ]]; then
+  ask "商家映射的外部 v4 端口 (v6 也复用这个端口)" "20052" MAP_PORT
+fi
+if [[ -z "${SSH_PORT:-}" ]]; then
+  ask "sshd 新端口（内部，腾出 22 给 sing-box）" "2222" SSH_PORT
+fi
+if [[ -z "${NODE_PORT:-}" ]]; then
+  ask "sing-box 内部监听端口（须与商家 NAT 目标一致）" "22" NODE_PORT
+fi
+
+# 校验
+for v in MAP_PORT SSH_PORT NODE_PORT; do
+  [[ "${!v}" =~ ^[0-9]+$ ]] && (( ${!v} >= 1 && ${!v} <= 65535 )) || \
+    die "$v=${!v} 不是合法端口"
+done
+[[ "$SSH_PORT" != "$NODE_PORT" ]] || die "SSH_PORT 不能等于 NODE_PORT ($NODE_PORT)"
+
+echo
+echo "  外部映射端口 MAP_PORT  = ${MAP_PORT}"
+echo "  sshd 端口    SSH_PORT  = ${SSH_PORT}"
+echo "  sing-box 端口 NODE_PORT = ${NODE_PORT}"
+echo
+read -r -p "确认以上配置？[Y/n]: " ok
+case "${ok:-Y}" in
+  [Nn]*) die "已取消" ;;
+esac
+
 # ---------- 前置检查 ----------
 [[ $EUID -eq 0 ]] || die "请用 root 运行"
-[[ "$SSH_PORT" != "$NODE_PORT" ]] || die "SSH_PORT 不能等于 NODE_PORT ($NODE_PORT)"
-[[ "$MAP_PORT" =~ ^[0-9]+$ ]] || die "MAP_PORT 必须是数字"
-[[ "$SSH_PORT" =~ ^[0-9]+$ ]] || die "SSH_PORT 必须是数字"
-
 ip -6 addr show scope global | grep -q inet6 || die "无全局 IPv6，中止"
 
 if [[ -n "${SSH_CONNECTION:-}" ]]; then
@@ -43,16 +78,13 @@ BACKUP="/root/sshd_config.bak.$(date +%s)"
 cp -a /etc/ssh/sshd_config "$BACKUP"
 log "  sshd_config 备份到 $BACKUP"
 
-# 清理之前可能残留的 00-ipv6-only.conf
 [[ -f /etc/ssh/sshd_config.d/00-ipv6-only.conf ]] && rm -f /etc/ssh/sshd_config.d/00-ipv6-only.conf
 
-# 清理 sshd_config.d 里的 Port 行（避免多 Port 共存）
 if grep -qrnE '^\s*#?\s*Port\b' /etc/ssh/sshd_config.d/ 2>/dev/null; then
   warn "  清理 sshd_config.d 里的 Port 行"
   sed -i -E '/^\s*#?\s*Port\b/d' /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
 fi
 
-# 主配置：删所有 Port 行和 AddressFamily 行，只留新 Port
 sed -i -E '/^\s*#?\s*Port\b/d; /^\s*AddressFamily\s+/Id' /etc/ssh/sshd_config
 echo "Port ${SSH_PORT}" >> /etc/ssh/sshd_config
 
@@ -64,7 +96,6 @@ fi
 systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || \
   systemctl restart sshd 2>/dev/null || systemctl restart ssh 2>/dev/null
 
-# 确认只剩一行 Port
 PCOUNT=$(sshd -T 2>/dev/null | grep -ci '^port ' || true)
 if [[ "$PCOUNT" -ne 1 ]]; then
   warn "  sshd -T 显示 $PCOUNT 行 Port，请手动检查："
@@ -84,7 +115,6 @@ update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy >/dev/null
 update-alternatives --set iptables  /usr/sbin/iptables-legacy  >/dev/null
 log "  $(ip6tables -V)"
 
-# Docker 警告
 if systemctl is-active --quiet docker 2>/dev/null; then
   warn "  Docker 正在运行，切 legacy 后容器网络可能异常，必要时 systemctl restart docker"
 fi
@@ -106,7 +136,6 @@ mkdir -p /etc/iptables
 ip6tables-save > /etc/iptables/rules.v6
 iptables-save  > /etc/iptables/rules.v4 2>/dev/null || true
 systemctl enable netfilter-persistent >/dev/null 2>&1 || true
-# 不 restart，避免 flush 掉刚写的内存规则；重启时服务会从 rules.v6 加载
 
 # ---------- 6. 处理防火墙 ----------
 if [[ "${KEEP_FW:-0}" != "1" ]]; then
@@ -174,9 +203,5 @@ cat <<EOF
 
 回滚 sshd：
   cp -a $BACKUP /etc/ssh/sshd_config && systemctl reload sshd
-
-注意：
-  - 切 legacy 后 Docker 可能异常，必要时 systemctl restart docker
-  - 重装后跑同一脚本即可，端口按需改
 ============================================================
 EOF
