@@ -36,10 +36,10 @@ const main = (config, profileName) => {
       "gstatic.com",
       "googleusercontent.com",
     ] },
-    { name: "🎯 自定义分流 2", domains: [
+    // { name: "🎯 自定义分流 2", domains: [
       // 以后需要时加，例如：
       // "example.com",
-    ] },
+    // ] },
   ];
 
   // ================= 1. 地区定义（唯一定义处，AI 排序复用，避免两处维护） =================
