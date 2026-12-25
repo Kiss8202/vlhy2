@@ -246,7 +246,7 @@ const main = (config, profileName) => {
     config["external-controller"] = "127.0.0.1:9090";
   }
   config["profile"] = Object.assign({}, config.profile, { "store-selected": true, "store-fake-ip": true });
-  config["tun"] = Object.assign({}, config.tun, {
+  config["tun"] = {
     enable: true, stack: "mips", mtu: 1500,
     "auto-route": true, "auto-detect-interface": true, "strict-route": true,
     "dns-hijack": ["any:53", "tcp://any:53"],
