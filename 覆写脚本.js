@@ -6,7 +6,7 @@ const main = (config, profileName) => {
     // 腾讯 / 微信
     "qq.com", "qpic.cn", "qlogo.cn", "gtimg.com", "servicewechat.com", "tenpay.com",
     // 阿里 / 淘宝
-    "taobao.com", "tmall.com", "alicdn.com", "aliyun.com",
+    "taobao.com", "tmall.com", "alicdn.com", "aliyun.com", "aliyun.com",
     // 京东
     "jd.com", "360buyimg.com", "jdstatic.com",
     // B 站
@@ -288,7 +288,7 @@ const main = (config, profileName) => {
 
   // ================= 7. DNS =================
   // DoH 末尾 "#DNS" 表示通过下方策略组 "DNS" 发起查询，不可删除该组
-  const dnsGoogle = "https://8.8.8.8/dns-query#DNS";
+  const dnsGoogle = "https://1.0.0.1/dns-query#DNS";
   const dnsCloudflare = "https://1.1.1.1/dns-query#DNS";
   const cnDns = ["223.5.5.5", "119.29.29.29"]; // 明文 IP：仅用于 bootstrap（解析 DoH 域名本身），必须是 IP
   // 安全修复：国内域名解析改用国内 DoH（加密），运营商看不到查询内容、无法劫持明文 53
