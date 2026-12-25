@@ -253,6 +253,7 @@ const main = (config, profileName) => {
     "dns-hijack": ["any:53", "tcp://any:53"],
     // 功能优先：完全锥形 NAT，游戏联机/语音/P2P 打洞友好（个人使用场景的真实需求）
     "endpoint-independent-nat": true,
+    "inet4-address": ["172.19.0.1/30"],
     "inet6-address": ["fdfe:dcba:9876::1/126"],
     "route-address": [
     "::/1", "8000::/1"
