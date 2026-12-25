@@ -6,7 +6,7 @@ const main = (config, profileName) => {
     // 腾讯 / 微信
     "qq.com", "qpic.cn", "qlogo.cn", "gtimg.com", "servicewechat.com", "tenpay.com",
     // 阿里 / 淘宝
-    "taobao.com", "tmall.com", "alicdn.com", "aliyun.com", "aliyun.com",
+    "taobao.com", "tmall.com", "alicdn.com", "aliyun.com", "aliyuncs.com",
     // 京东
     "jd.com", "360buyimg.com", "jdstatic.com",
     // B 站
@@ -248,7 +248,7 @@ const main = (config, profileName) => {
   config["profile"] = Object.assign({}, config.profile, { "store-selected": true, "store-fake-ip": true });
   config["tun"] = Object.assign({}, config.tun, {
     enable: true,
-    stack: "mixed",
+    stack: "mips",
     mtu: 1500,
     "auto-route": true,
     "auto-detect-interface": true,
