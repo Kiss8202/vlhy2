@@ -231,7 +231,7 @@ const main = (config, profileName) => {
   const aiCascadeGroup = createTestGroup(
     aiCascadeName, "fallback", aiTiers.map((t) => t.name), true, aiTestUrl, { "max-failed-times": 2 }
   );
-
+  
   // ================= 6. 全局：低开销优先 =================
   config["mode"] = "rule";
   config["log-level"] = "warning";
@@ -246,42 +246,44 @@ const main = (config, profileName) => {
     config["external-controller"] = "127.0.0.1:9090";
   }
   config["profile"] = Object.assign({}, config.profile, { "store-selected": true, "store-fake-ip": true });
-  config["tun"] = {
-    enable: true, stack: "mips", mtu: 1500,
-    "auto-route": true, "auto-detect-interface": true, "strict-route": true,
+  config["tun"] = Object.assign({}, config.tun, {
+    enable: true,
+    stack: "mixed",
+    mtu: 1500,
+    "auto-route": true,
+    "auto-detect-interface": true,
+    "strict-route": true,
     "dns-hijack": ["any:53", "tcp://any:53"],
-    // 功能优先：完全锥形 NAT，游戏联机/语音/P2P 打洞友好（个人使用场景的真实需求）
+    // 功能优先：完全锥形 NAT，游戏联机/语音/P2P 打洞友好
     "endpoint-independent-nat": true,
     "inet4-address": ["172.19.0.1/30"],
     "inet6-address": ["fdfe:dcba:9876::1/126"],
     "route-address": [
-    "0.0.0.0/1", "128.0.0.0/1",
-    "::/1", "8000::/1"
-  ],
+      "0.0.0.0/1", "128.0.0.0/1",
+      "::/1", "8000::/1"
+    ]
   });
   const geoxBase = "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/";
   config["geox-url"] = {
     geoip: geoxBase + "geoip.dat",
     geosite: geoxBase + "geosite.dat",
-    mmdb: geoxBase + "country.mmdb",
-    asn: geoxBase + "GeoLite2-ASN.mmdb"
+    mmdb: geoxBase + "country.mmdb"
   };
   config["geo-auto-update"] = true;
   config["geo-update-interval"] = 168;
   config["sniffer"] = {
     enable: true, "force-dns-mapping": false, "parse-pure-ip": true, "override-destination": false,
-    // 功能优先：HTTP 嗅探按 Host 改写目标（true），让 80 端口流量也能按域名命中直连/分流规则；
-    // 代价是理论上可被伪造 Host 绕过域名规则，个人上网场景接受该取舍
+    // 功能优先：HTTP 嗅探按 Host 改写目标（true），让 80 端口流量也能按域名命中直连/分流规则
     sniff: { TLS: { ports: [443, 8443] }, HTTP: { ports: [80, "8080-8880"], "override-destination": true } },
     "skip-domain": ["+.push.apple.com", "+.mijia.iot.mi.com", ...customDirectList.map((d) => "+." + d)],
-    "skip-dst-address": [                     // ★ 内网跳过嗅探
-    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-    "169.254.0.0/16", "100.64.0.0/10",
-    "0.0.0.0/8",
-    "224.0.0.0/4",
-    "::1/128", "fc00::/7", "fe80::/10",
-    "ff00::/8"
-  ]
+    "skip-dst-address": [
+      "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+      "169.254.0.0/16", "100.64.0.0/10",
+      "0.0.0.0/8",
+      "224.0.0.0/4",
+      "::1/128", "fc00::/7", "fe80::/10",
+      "ff00::/8"
+    ]
   };
 
   // ================= 7. DNS =================
