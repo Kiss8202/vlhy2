@@ -236,7 +236,6 @@ const main = (config, profileName) => {
   config["mode"] = "rule";
   config["log-level"] = "warning";
   config["ipv6"] = true;
-  config["ip-version"] = "ipv4-prefer";
   config["tcp-concurrent"] = false;
   config["unified-delay"] = true;
   config["find-process-mode"] = "off";
