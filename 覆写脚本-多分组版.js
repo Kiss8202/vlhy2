@@ -256,6 +256,7 @@ const main = (config, profileName) => {
     "inet4-address": ["172.19.0.1/30"],
     "inet6-address": ["fdfe:dcba:9876::1/126"],
     "route-address": [
+    "0.0.0.0/1", "128.0.0.0/1",
     "::/1", "8000::/1"
   ],
   });
