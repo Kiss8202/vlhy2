@@ -115,7 +115,7 @@ const main = (config, profileName) => {
   const relayMarker = /链式代理|链式落地/;
   const renameMap = new Map(); // 旧名 -> 新名，用于修正订阅原有的 dialer-proxy 引用
   validProxies.forEach((p) => {
-    p["ip-version"] = "ipv4-first"; // IPv4 优先，无 IPv4 记录时回退 IPv6
+    p["ip-version"] = "ipv4-prefer"; // IPv4 优先，无 IPv4 记录时回退 IPv6
     if (p["udp"] === undefined) p["udp"] = true;
     const oldName = p.name;
     const isRelayByName = relayMarker.test(p.name);
@@ -236,7 +236,7 @@ const main = (config, profileName) => {
   config["mode"] = "rule";
   config["log-level"] = "warning";
   config["ipv6"] = true;
-  config["ip-version"] = "ipv4-first";
+  config["ip-version"] = "ipv4-prefer";
   config["tcp-concurrent"] = false;
   config["unified-delay"] = true;
   config["find-process-mode"] = "off";
