@@ -31,6 +31,19 @@ const main = (config, profileName) => {
   // 2. 同一域名写进多个组时，排在前面的组优先；
   // 3. 域名默认按境外处理（固定走境外 DoH 防污染），组内切 DIRECT 也不落国内 DNS。
   const customRouteGroups = [
+  { name: "🎯 YouTube 分流", domains: [
+    "youtube.com",
+    "youtu.be",
+    "googlevideo.com",
+    "ytimg.com",
+    "ggpht.com",
+    "youtube-nocookie.com",
+    "yt.be",
+    "ytstatic.com",
+    "youtubei.googleapis.com",     // YouTube API，不属于 youtube.com
+    "yt3.ggpht.com",
+    "yt4.ggpht.com",
+  ] },
     { name: "🎯 自定义分流", domains: [
       "google.com",
       "gstatic.com",
