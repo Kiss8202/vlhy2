@@ -1,4 +1,4 @@
-sudo bash <<'UPGRADE_VLESSTLS_MODIFY'
+sudo bash <<'INSTALL_FULL_NODE_MODIFY'
 #!/bin/bash
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "❌ 需要 root"; exit 1; }
@@ -9,15 +9,15 @@ targets=()
 for f in "$PROTECTED" "$SRC"; do [ -f "$f" ] && targets+=("$f"); done
 [ ${#targets[@]} -eq 0 ] && { echo "❌ 未找到脚本"; exit 1; }
 
-echo "=== 1. 严格依赖预检 ==="
+echo "=== 1. 基础依赖预检 ==="
 for f in "${targets[@]}"; do
     echo "  $(basename "$f"):"
-    for fn in modify_node_config manage_hy2_port_hop hy2_hop_iptables_apply_one hy2_hop_iptables_remove_one hy2_hop_install_helper; do
+    for fn in node_manage_menu manage_hy2_port_hop hy2_hop_iptables_apply_one hy2_hop_iptables_remove_one hy2_hop_install_helper; do
         cnt=$(grep -c "^${fn}() {" "$f" || true)
         if [ "$cnt" -ge 1 ]; then
             echo "    ✅ ${fn}"
         else
-            echo "    ❌ ${fn} 缺失！已中止，请先确认前置补丁完整。"
+            echo "    ❌ ${fn} 缺失！已中止，请先确认菜单 3 的 Hy2 跳跃补丁已执行。"
             exit 1
         fi
     done
@@ -26,13 +26,17 @@ done
 ts="$(date +%Y%m%d-%H%M%S)"
 declare -A BKS=()
 for f in "${targets[@]}"; do
-    bk="${f}.vlesstlsmod.${ts}"; cp -p "$f" "$bk"; BKS["$f"]="$bk"
+    bk="${f}.fullmod.${ts}"; cp -p "$f" "$bk"; BKS["$f"]="$bk"
     echo "📦 备份: $(basename "$f") → $(basename "$bk")"
 done
 
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 
-cat > "$WORK/new_modify_node_config" <<'MODFUNC'
+cat > "$WORK/full_modify_and_menu" <<'MODFUNC'
+
+# ============================================================================
+# 统一修改节点配置（端口 / SNI / VLESS-TLS 参数合并交互，未改动则不重启）
+# ============================================================================
 modify_node_config() {
     [ -f "$SINGBOX_CONFIG_FILE" ] || { warn "配置文件不存在，请先安装节点。"; return 0; }
     [ -n "$SINGBOX_CMD" ] || find_and_set_singbox_cmd
@@ -426,36 +430,66 @@ modify_node_config() {
     success "节点修改完成！新配置信息如下："
     display_and_store_config_info "$disp_mode" "$new_port"
 }
+
+node_manage_menu() {
+    while true; do
+        clear
+        echo "================================================"
+        echo -e "${CYAN}${BOLD} 节点管理（删除 / 修改端口与SNI / Hy2跳跃）${NC}"
+        echo "================================================"
+        echo " 1. 删除指定端口节点"
+        echo " 2. 修改节点配置（端口 / SNI / VLESS-TLS）"
+        echo " 3. 修改 / 开关 Hysteria2 端口跳跃"
+        echo " 0. 返回"
+        echo "================================================"
+        local c; read -rp "请选择 [0-3]: " c || return
+        case "$c" in
+            1) delete_node || warn "删除未完成。"; echo ""; pause ;;
+            2) modify_node_config || warn "修改未完成。"; echo ""; pause ;;
+            3) manage_hy2_port_hop || true; echo ""; pause ;;
+            0) return ;;
+            *) warn "无效选项"; sleep 1 ;;
+        esac
+    done
+}
 MODFUNC
 
 for f in "${targets[@]}"; do
     _rc=0
-    awk -v REP="$WORK/new_modify_node_config" '
-        /^modify_node_config\(\) \{/ {
-            while ((getline line < REP) > 0) print line
-            close(REP)
-            in_fn = 1
+    awk -v INS="$WORK/full_modify_and_menu" '
+        /^modify_node_config\(\) \{/ { in_mod = 1; next }
+        in_mod && /^}$/ { in_mod = 0; next }
+        in_mod { next }
+
+        /^node_manage_menu\(\) \{/ {
+            while ((getline line < INS) > 0) print line
+            close(INS)
+            in_menu = 1
             replaced = 1
             next
         }
-        in_fn && /^}$/ { in_fn = 0; next }
-        in_fn { next }
+        in_menu && /^}$/ { in_menu = 0; next }
+        in_menu { next }
+
+        index($0, "节点管理（删除节点 / 修改 Hy2 端口跳跃）") > 0 {
+            sub(/节点管理（删除节点 \/ 修改 Hy2 端口跳跃）/, "节点管理（删除 / 修改端口与SNI / Hy2跳跃）")
+        }
         { print }
         END { exit (replaced == 1 ? 0 : 2) }
     ' "$f" > "${f}.tmp.$$" || _rc=$?
 
     if [ $_rc -eq 0 ] && [ -s "${f}.tmp.$$" ]; then
         mv -f "${f}.tmp.$$" "$f"
-        echo "✅ $(basename "$f"): 已升级 modify_node_config（支持 VLESS+TLS 路径/服务名/CDN 修改）"
+        echo "✅ $(basename "$f"): 已成功植入全协议修改与 VLESS+TLS 参数修改功能"
     else
         rm -f "${f}.tmp.$$"
-        echo "❌ $(basename "$f"): 替换失败，已自动回滚"
+        echo "❌ $(basename "$f"): 修改失败，已自动回滚"
         cp -f "${BKS["$f"]}" "$f"; exit 1
     fi
 done
 
 echo ""
-echo "=== 语法与一致性校验 ==="
+echo "=== 2. 语法与结果校验 ==="
 for f in "${targets[@]}"; do
     if bash -n "$f" 2>/dev/null; then
         echo "  ✅ $(basename "$f") 语法 OK"
@@ -464,5 +498,5 @@ for f in "${targets[@]}"; do
         cp -f "${BKS["$f"]}" "$f"; exit 1
     fi
 done
-echo "✅ 全部升级完成！进入 sudo sb → 3 → 2 选择 VLESS+TLS 节点即可修改 SNI、端口、Path/ServiceName 和 CDN 域名。"
-UPGRADE_VLESSTLS_MODIFY
+echo "✅ 全部完成！现在执行 sudo sb → 3 → 2 即可体验修改功能。"
+INSTALL_FULL_NODE_MODIFY
