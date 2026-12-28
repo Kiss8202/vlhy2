@@ -8,6 +8,10 @@
 ```bash
 wget -O /root/install.sh https://raw.githubusercontent.com/kiss8202/vlhy2/main/install.sh && bash /root/install.sh
 ```
+
+```bash
+wget -O /root/x-install.sh https://raw.githubusercontent.com/kiss8202/vlhy2/main/x-install.sh && bash /root/x-install.sh
+```
 Sing-Box 多协议管理脚本
 
 一个面向生产环境、注重安全性与可维护性的 sing-box 多协议一体化管理脚本。支持多节点共存、同端口多协议部署、端口级中转绑定、域名/IP 分流以及 IPv4/IPv6 双栈精细化控制。
