@@ -1276,9 +1276,9 @@ _direct_outbound_json() {
 # 先校验后落盘：内核 check 通过才备份原配置并原子替换；失败保留问题配置供排查
 _cfg_commit_checked() {
     local tmp="$1"
-    if ! "$XRAY_CMD" run -test -c "$tmp" >/dev/null 2>&1; then
+    if ! "$XRAY_CMD" run -test -format=json -c "$tmp" >/dev/null 2>&1; then
         error "新配置未通过内核校验，原配置未改动。问题配置保留在: $tmp"
-        "$XRAY_CMD" run -test -c "$tmp" 2>&1 | head -5 || true
+        "$XRAY_CMD" run -test -format=json -c "$tmp" 2>&1 | head -5 || true
         return 1
     fi
     if [ -f "$XRAY_CONFIG_FILE" ]; then
